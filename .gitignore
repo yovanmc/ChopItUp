@@ -30,3 +30,7 @@ tokens.json
 *.secret
 secrets.json
 appsettings.Local.json
+
+# Swift package build output (the Mac shell)
+.build/
+.swiftpm/

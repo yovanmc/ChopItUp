@@ -9,13 +9,16 @@ Rules live in CLAUDE.md, live checks and runbooks in docs/verification.md.
 - `src/ChopItUp.Hub/Program.cs` - hub exe: `HubOptions.Parse`, then `HostCommands.Run` or `HubHost.Build`
 - `src/ChopItUp.Hub/Hosting/HubHost.cs` - composition root: loopback Kestrel, `/mcp`, SignalR `/hub/rooms`, every `Map*Api`
 - `src/ChopItUp.Hub/client/src/main.tsx` - React client entry
+- `src/ChopItUp.Mac/Sources/ChopItUp/main.swift` - Mac shell start: `AppDelegate` starts or attaches the hub (`HubController`), then `MainWindow`
+- `tools/deploy-mac.sh` - build, sign and install `ChopItUp.app`
 - `tools/Invoke-AffectedTests.ps1` - local test gate; selection in `tools/affected-tests.mjs` and `tools/affected-tests.json`
 - `.github/workflows/ci.yml` - CI: affected selector plus selector tests
 
 ## Modules
 - `src/ChopItUp.Core/` - domain and SQLite: `Storage/` (`ChopDb` schema and migrations, `*Store`), `Model/`, `Messaging/` (mentions), `Memory/`, `Skills/` (slash commands)
 - `src/ChopItUp.Hub/` - ASP.NET Core + `ModelContextProtocol.AspNetCore` + SignalR: `Hosting/` (options, CLI commands, host configs), `Mcp/` (MCP tools), `Web/` (`*Api.cs` endpoints), `Spawning/` (spawner, exchanges, runs, prompts), `Security/` (tokens, peer check), `Memory/`, `Skills/`, `Rooms/`, `Git/`, `Realtime/`
-- `src/ChopItUp.Hub/client/` - React + Vite + TS client: `src/api.ts`, `src/types.ts`, one component per file, `src/shell/` desktop bridge (no Mac shell yet)
+- `src/ChopItUp.Hub/client/` - React + Vite + TS client: `src/api.ts`, `src/types.ts`, one component per file, `src/shell/` the old Windows bridge (unused by the Mac shell)
+- `src/ChopItUp.Mac/` - Swift package: `ShellCore` (settings, navigation lock, owner-token script, run notices, hub files) tested in `Tests/ShellCoreTests`, and the AppKit app `ChopItUp`
 - `tests/ChopItUp.Core.Tests/` - folders mirror `src/ChopItUp.Core/`; every `tests/` project is xUnit, one per src project
 - `tests/ChopItUp.Hub.Tests/` - check the root first: it holds every `*ApiTests.cs`, `HubTestHost.cs` and the hosting, realtime, token and room-tool tests; subfolders mirror `src/ChopItUp.Hub/` where present; shared resources in `docs/testing/hub-test-resources.md`
 - `tools/` - dev only, never referenced by `src/`: `Invoke-*Check.ps1` and `Invoke-*DryRun.ps1` checks (`Invoke-M2DryRun.ps1` is the migration dry run), `Build-RoomSkill.ps1`, `Measure-TestTimings.ps1`
@@ -41,6 +44,7 @@ Rules live in CLAUDE.md, live checks and runbooks in docs/verification.md.
 - `bin/` - and `obj/`, any depth
 - `.data/` - dev hub data, private
 - `.scratch/` - working files
+- `.build/` - Swift build output
 - `.claude/` - local agent files
 
 ## Docs

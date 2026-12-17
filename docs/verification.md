@@ -274,13 +274,12 @@ database half of the rollback mandatory rather than optional.
 
 **Deploy order**
 
-The Mac deploy script arrives with the Mac app and is not written yet. Until then the order is the
-contract it must keep:
-
-1. Stop the live hub. It holds `HubLock`, and a migration running underneath a live older process is the
-   case nobody wants to debug. Stop it by the PID whose image path is inside the install directory.
-2. Publish into staging, sanity-check the staged output, copy the current install aside to a sibling
-   backup directory, and replace the executables last. Never touch `data/`.
+1. Quit Chop It Up (Cmd-Q or the menu bar icon), which stops the hub it started. It holds `HubLock`,
+   and a migration running underneath a live older process is the case nobody wants to debug.
+   `tools/deploy-mac.sh` refuses to run while anything runs from the install folder and names it.
+2. `tools/deploy-mac.sh`. It builds into staging, sanity-checks and self-checks the staged app, copies
+   the current app aside to a sibling `<install>.backup-*` folder, and swaps the new one in by rename.
+   It never touches `data/`.
 3. Start the hub and confirm `/health` reports the new schema version. The migration happens on that
    first start, and `ChopDb` writes a pre-migration backup of the database and logs its path.
 
@@ -298,8 +297,9 @@ directory, so database restoration is an operator action. Prefer a forward repai
    version the new build reports on `/health` (for a v15 build that is `chopitup.db.v14.*.bak`; an
    older `.v13.` file is a previous deploy's backup and restoring it loses everything since). This step
    is not optional: the old executable cannot open a database at the new schema version.
-3. Redeploy the previous executable from the backup-aside directory the deploy left beside the
-   install, through the deploy script rather than a hand-copy.
+3. Redeploy the previous app from the backup folder the deploy left beside the install:
+   `tools/deploy-mac.sh --restore-from <that folder>`, which runs the same guarded install rather than a
+   hand-copy. The folder for the most recent deploy is the `backup_dir` in the `DEPLOY_RESULT` line.
 4. Start the hub and confirm `/health` reports the old schema version.
 
 ## Exporting memory to a Claude Code directory
