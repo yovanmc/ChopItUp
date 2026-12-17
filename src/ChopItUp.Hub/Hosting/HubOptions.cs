@@ -43,8 +43,8 @@ public sealed record HubOptions(string DataDir, int Port, HubCommand Command = H
     public const string ShellTokenEnvVar = "CHOPITUP_SHELL_TOKEN";
 
     /// <summary>Where hub-created room directories go: `--rooms-root`, then `CHOPITUP_ROOMS`, then
-    /// `%USERPROFILE%\ChopItUp\rooms`, a folder inside the profile, because the install dir is under
-    /// C:\Self Apps and the data dir holds the tokens.</summary>
+    /// `~/ChopItUp/rooms`, a folder in the home folder, because the install dir is under
+    /// ~/Agent Projects and the data dir holds the tokens.</summary>
     public string RoomsRootPath => Path.GetFullPath(string.IsNullOrWhiteSpace(RoomsRoot) ? DefaultRoomsRoot() : RoomsRoot);
 
     public static string DefaultRoomsRoot() =>

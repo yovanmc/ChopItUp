@@ -1,6 +1,6 @@
 # Chop It Up agent contract
 
-State: `ROADMAP.md`. Lessons: `docs/LESSONS.md`. Exploring code: `docs/MAP.md` says where each part lives. Working files go in `.scratch/`. `docs/` holds only maintained docs.
+Lessons: `docs/LESSONS.md`. Exploring code: `docs/MAP.md` says where each part lives. Working files go in `.scratch/`. `docs/` holds only maintained docs.
 
 ## What this is
 Single-user local hub: shared chat rooms where Yovan, Claude (Claude Desktop) and GPT (Codex UI in the ChatGPT desktop app) talk in one thread. Every model joins through **MCP on its own subscription**. One long-running .NET process owns SQLite, the MCP Streamable HTTP endpoint and the web UI. Hosts reach it over loopback (Claude Desktop via `mcp-remote`, Codex UI by URL).
@@ -21,6 +21,8 @@ macOS on Apple silicon. .NET 10 SDK at `~/.dotnet`, pwsh at `~/.dotnet/tools/pws
 pwsh -File tools/Invoke-AffectedTests.ps1  # local affected gate; -PlanOnly / -Full
 dotnet run --project src/ChopItUp.Hub -- --data .data --print-config      # host configs into .data/host-configs/
 dotnet run --project src/ChopItUp.Hub -- --data .data --rotate-token claude
+swift test --package-path src/ChopItUp.Mac                                 # Mac shell tests
+swift run --package-path src/ChopItUp.Mac ChopItUp --data .data --hub src/ChopItUp.Hub/bin/Debug/net10.0/ChopItUp.Hub  # shell, dev
 ```
 `tools/*` is dev only, never referenced by `src/`.
 
@@ -29,7 +31,7 @@ Affected checks are the default. Full fallback and reuse: `docs/affected-tests.m
 Test gate: `.github/workflows/ci.yml` · selector · ci (macos-latest)
 
 ## Deploy
-Release = the hub published for `osx-arm64` with `wwwroot/` beside it, installed under `~/Agent Projects/ChopItUp/` with `data/` beside it, ad-hoc signed. The Mac shell and its deploy script are not built yet. Dev runs from the repo with data under a gitignored `.data/`. A change is done once deployed, not when merged.
+Release = `ChopItUp.app` (Swift shell, with the `osx-arm64` hub and `wwwroot/` inside it), ad-hoc signed, in `~/Agent Projects/ChopItUp/` with `data/` beside it. Deploy with `tools/deploy-mac.sh`, never by hand. It builds, signs, self-checks the staged hub, backs up the old app and never touches `data/`. Dev runs from the repo with data under a gitignored `.data/`. A change is done once deployed, not when merged.
 Live checks (real CLIs and models, scratch hub, real spend): `docs/verification.md`. Most were written on Windows and are not yet ported.
 
 ## Agent skills

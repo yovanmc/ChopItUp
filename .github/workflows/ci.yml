@@ -34,6 +34,10 @@ jobs:
           node --test tools/affected-tests.test.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Selection regressions failed' }
           ./tools/Test-AffectedRunner.ps1
+      # The Mac shell is a Swift package outside the .NET selection; its tests take seconds, so
+      # every run builds and tests it.
+      - name: Mac shell tests
+        run: swift test --package-path src/ChopItUp.Mac
       # A PR run tests GitHub's PR merge tree from its base. Keep the required
       # job for docs-only PRs. Scheduled and manual runs verify everything.
       - name: Verify affected code (scheduled and manual runs verify everything)

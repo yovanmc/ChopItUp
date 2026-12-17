@@ -2,7 +2,7 @@
 
 A local chat room where you, Claude and GPT talk in one thread — each model joining through MCP on its own subscription. No API keys. No browser automation. Everything stays on your machine.
 
-Status: pre-alpha, see `ROADMAP.md`.
+Status: pre-alpha.
 
 Developer checks: [focused verification, test profiling and coverage decisions](docs/test-efficiency.md).
 
@@ -40,8 +40,30 @@ be installed to run it, plus a `wwwroot/` folder beside it (a single-file bundle
 files from inside itself, so the web client ships alongside the executable instead) and a `data/`
 folder that the hub creates on first run.
 
-The Mac app, and the deploy script that installs it ad-hoc signed under `~/Agent Projects/ChopItUp/`,
-are not built yet. Until they are, run the published hub by hand and open `http://127.0.0.1:<port>/`.
+### The Mac app
+
+`ChopItUp.app` is a small Swift shell (`src/ChopItUp.Mac/`) around the hub. It starts the hub inside
+its bundle on port 8790 with `data/` beside the app, shows the web UI in its own window, and keeps a
+menu bar icon. Closing the window leaves the hub running behind the icon. Quit (Cmd-Q or the icon's
+menu) stops the hub. If a hub already holds the data folder, the app attaches to it instead and
+holds no owner credential for it.
+
+For a hub it starts, the app mints an owner token per launch, hands it to the hub in
+`CHOPITUP_SHELL_TOKEN` and to the page as a read-only global, never to disk. The window only loads
+the hub's own origin. Other links open in your browser. Run events (presented, parked, held) show
+as macOS notifications, and a click opens that room. If macOS refuses notifications, the menu bar
+menu shows "Run Notifications Are Off…", which opens the settings page. Logs are in `data/logs/`
+(`shell.log`, `hub.log`).
+
+    tools/deploy-mac.sh                  # build, sign ad-hoc, self-check, install
+    tools/deploy-mac.sh --stage-only     # build and check only
+    tools/deploy-mac.sh --restore-from "<target>.backup-YYYYMMDD-HHMMSS"
+
+The script publishes the hub, builds the shell, assembles and signs the bundle, and runs the staged
+hub against a scratch data folder (it must answer `/health` and serve the UI) before installing. It
+refuses to run while anything runs from the target folder, copies the old app to a sibling
+`<target>.backup-*` folder first, swaps by rename, and never touches `data/`. Backups are never
+deleted: prune them by hand.
 
 ## Spawning (M5)
 
