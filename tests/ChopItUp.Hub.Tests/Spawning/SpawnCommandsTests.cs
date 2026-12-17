@@ -5,8 +5,8 @@ namespace ChopItUp.Hub.Tests.Spawning;
 
 public sealed class SpawnCommandsTests
 {
-    private static readonly ResolvedCli ClaudeExe = new(@"C:\tools\claude.exe", [], @"C:\tools\claude.exe");
-    private static readonly ResolvedCli CodexShim = new(@"C:\Windows\System32\cmd.exe", ["/d", "/c", @"C:\tools\codex.cmd"], @"C:\tools\codex.cmd");
+    private static readonly ResolvedCli ClaudeExe = new("/tools/claude", [], "/tools/claude");
+    private static readonly ResolvedCli CodexCli = new("/tools/codex", [], "/tools/codex");
 
     /// <summary>Every model spawn reads its output as UTF-8, so a limit line's U+2019 and U+00B7
     /// survive.</summary>
@@ -15,27 +15,27 @@ public sealed class SpawnCommandsTests
     {
         Assert.All(new[]
         {
-            SpawnCommands.Claude(ClaudeExe, "opus", @"C:\d\mcp.json", @"C:\d\settings.json", "R", @"C:\d", "P", "l"),
-            SpawnCommands.ClaudeInDirectory(ClaudeExe, "opus", @"C:\d\mcp.json", @"C:\d\settings.json", "R", @"C:\Rooms\lab", "P", "l"),
-            SpawnCommands.Codex(CodexShim, "gpt-6-astra", "http://127.0.0.1:8790/mcp", "t", @"C:\d", @"C:\d\last.txt", "P", "l"),
-            SpawnCommands.CodexInDirectory(CodexShim, "gpt-6-astra", "http://127.0.0.1:8790/mcp", "t", @"C:\Rooms\lab", @"C:\d\last.txt", "P", "l"),
+            SpawnCommands.Claude(ClaudeExe, "opus", "/d/mcp.json", "/d/settings.json", "R", "/d", "P", "l"),
+            SpawnCommands.ClaudeInDirectory(ClaudeExe, "opus", "/d/mcp.json", "/d/settings.json", "R", "/Rooms/lab", "P", "l"),
+            SpawnCommands.Codex(CodexCli, "gpt-6-astra", "http://127.0.0.1:8790/mcp", "t", "/d", "/d/last.txt", "P", "l"),
+            SpawnCommands.CodexInDirectory(CodexCli, "gpt-6-astra", "http://127.0.0.1:8790/mcp", "t", "/Rooms/lab", "/d/last.txt", "P", "l"),
         }, spec => Assert.True(spec.Utf8Output));
     }
 
     [Fact]
     public void Claude_command_line_is_the_verified_one_with_only_the_two_web_tools_and_carries_no_token()
     {
-        var spec = SpawnCommands.Claude(ClaudeExe, "opus", @"C:\data\spawns\s1\mcp.json", @"C:\data\spawns\s1\settings.json", "RULES", @"C:\data\spawns\s1", "PROMPT", "opus/s1");
-        Assert.Equal(@"C:\tools\claude.exe", spec.FileName);
+        var spec = SpawnCommands.Claude(ClaudeExe, "opus", "/data/spawns/s1/mcp.json", "/data/spawns/s1/settings.json", "RULES", "/data/spawns/s1", "PROMPT", "opus/s1");
+        Assert.Equal("/tools/claude", spec.FileName);
         Assert.Equal(
-            ["-p", "--permission-mode", "dontAsk", "--tools", "WebSearch,WebFetch", "--strict-mcp-config", "--mcp-config", @"C:\data\spawns\s1\mcp.json",
+            ["-p", "--permission-mode", "dontAsk", "--tools", "WebSearch,WebFetch", "--strict-mcp-config", "--mcp-config", "/data/spawns/s1/mcp.json",
              "--allowedTools", "WebSearch,WebFetch,mcp__chopitup__post_message,mcp__chopitup__recall,mcp__chopitup__propose_memory,mcp__chopitup__propose_rewrite",
-             "--settings", @"C:\data\spawns\s1\settings.json", "--append-system-prompt", "RULES", "--no-session-persistence", "--model", "opus",
+             "--settings", "/data/spawns/s1/settings.json", "--append-system-prompt", "RULES", "--no-session-persistence", "--model", "opus",
              "--output-format", "stream-json", "--verbose", "--disable-slash-commands", "--setting-sources", ""],
             spec.Arguments);
         Assert.Empty(spec.Environment);
         Assert.Equal("PROMPT", spec.StandardInput);
-        Assert.Equal(@"C:\data\spawns\s1", spec.WorkingDirectory);
+        Assert.Equal("/data/spawns/s1", spec.WorkingDirectory);
         Assert.DoesNotContain("--bare", spec.Arguments);   // --bare = API-key-only auth (claude --help)
     }
 
@@ -53,10 +53,10 @@ public sealed class SpawnCommandsTests
     [Fact]
     public void Codex_command_line_is_the_verified_one_with_the_token_in_the_environment_only()
     {
-        var spec = SpawnCommands.Codex(CodexShim, "gpt-6-astra", "http://127.0.0.1:8790/mcp", "tok456", @"C:\data\spawns\s2", @"C:\data\spawns\s2\last.txt", "PROMPT", "gpt-6-astra/s2");
-        Assert.Equal(@"C:\Windows\System32\cmd.exe", spec.FileName);
+        var spec = SpawnCommands.Codex(CodexCli, "gpt-6-astra", "http://127.0.0.1:8790/mcp", "tok456", "/data/spawns/s2", "/data/spawns/s2/last.txt", "PROMPT", "gpt-6-astra/s2");
+        Assert.Equal("/tools/codex", spec.FileName);
         Assert.Equal(
-            ["/d", "/c", @"C:\tools\codex.cmd", "exec", "--ephemeral", "--ignore-user-config", "--json",
+            ["exec", "--ephemeral", "--ignore-user-config", "--json",
              "-c", "mcp_servers.chopitup.url=http://127.0.0.1:8790/mcp",
              "-c", "mcp_servers.chopitup.bearer_token_env_var=CHOPITUP_TOKEN",
              "-c", "mcp_servers.chopitup.startup_timeout_sec=20",
@@ -64,9 +64,9 @@ public sealed class SpawnCommandsTests
              "-c", "mcp_servers.chopitup.default_tools_approval_mode=approve",
              "-c", "sandbox_workspace_write.network_access=true",
              "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
-             "-s", "workspace-write", "-c", "windows.sandbox=mxc", "-c", "approval_policy=never",
-             "-C", @"C:\data\spawns\s2", "--skip-git-repo-check", "-m", "gpt-6-astra",
-             "--color", "never", "-o", @"C:\data\spawns\s2\last.txt", "-"],
+             "-s", "workspace-write", "-c", "approval_policy=never",
+             "-C", "/data/spawns/s2", "--skip-git-repo-check", "-m", "gpt-6-astra",
+             "--color", "never", "-o", "/data/spawns/s2/last.txt", "-"],
             spec.Arguments);
         Assert.Equal("tok456", spec.Environment["CHOPITUP_TOKEN"]);
         Assert.DoesNotContain(spec.Arguments, a => a.Contains("tok456"));
@@ -92,15 +92,15 @@ public sealed class SpawnCommandsTests
     [Fact]
     public void M9_A6_claude_directory_command_line_runs_in_the_room_under_dontAsk_with_six_builtins_and_the_settings_file()
     {
-        var spec = SpawnCommands.ClaudeInDirectory(ClaudeExe, "opus", @"C:\data\spawns\s1\mcp.json", @"C:\data\spawns\s1\settings.json", "RULES", @"C:\Rooms\lab", "PROMPT", "opus/s1");
-        Assert.Equal(@"C:\tools\claude.exe", spec.FileName);
+        var spec = SpawnCommands.ClaudeInDirectory(ClaudeExe, "opus", "/data/spawns/s1/mcp.json", "/data/spawns/s1/settings.json", "RULES", "/Rooms/lab", "PROMPT", "opus/s1");
+        Assert.Equal("/tools/claude", spec.FileName);
         Assert.Equal(
-            ["-p", "--permission-mode", "dontAsk", "--tools", "Read,Edit,Write,Glob,Grep,Bash,WebSearch,WebFetch", "--strict-mcp-config", "--mcp-config", @"C:\data\spawns\s1\mcp.json",
+            ["-p", "--permission-mode", "dontAsk", "--tools", "Read,Edit,Write,Glob,Grep,Bash,WebSearch,WebFetch", "--strict-mcp-config", "--mcp-config", "/data/spawns/s1/mcp.json",
              "--allowedTools", "Read,Edit,Write,Glob,Grep,Bash,WebSearch,WebFetch,mcp__chopitup__post_message,mcp__chopitup__recall,mcp__chopitup__propose_memory,mcp__chopitup__propose_rewrite",
-             "--settings", @"C:\data\spawns\s1\settings.json", "--append-system-prompt", "RULES", "--no-session-persistence", "--model", "opus",
+             "--settings", "/data/spawns/s1/settings.json", "--append-system-prompt", "RULES", "--no-session-persistence", "--model", "opus",
              "--output-format", "stream-json", "--verbose", "--disable-slash-commands", "--setting-sources", ""],
             spec.Arguments);
-        Assert.Equal(@"C:\Rooms\lab", spec.WorkingDirectory);
+        Assert.Equal("/Rooms/lab", spec.WorkingDirectory);
         Assert.Empty(spec.Environment);
         Assert.Equal("PROMPT", spec.StandardInput);
         Assert.DoesNotContain("bypassPermissions", spec.Arguments);
@@ -132,8 +132,8 @@ public sealed class SpawnCommandsTests
     [Fact]
     public void M9_A7_directory_rules_name_the_directory_the_fence_the_git_rule_and_the_api_rule()
     {
-        var rules = SpawnPrompt.DirectoryRules(@"C:\Rooms\lab");
-        Assert.StartsWith(@"Stay inside your working directory, C:\Rooms\lab:", rules);
+        var rules = SpawnPrompt.DirectoryRules("/Rooms/lab");
+        Assert.StartsWith("Stay inside your working directory, /Rooms/lab:", rules);
         Assert.Contains("do not read, list, create or change anything outside this directory", rules);
         Assert.Contains("Do not run git commands that write", rules);
         Assert.Contains("git log, git status and git diff are fine.", rules);
@@ -153,8 +153,8 @@ public sealed class SpawnCommandsTests
     public void Claude_command_line_carries_the_effort_flag_only_when_one_is_given(bool inDirectory, string? effort)
     {
         var spec = inDirectory
-            ? SpawnCommands.ClaudeInDirectory(ClaudeExe, "opus", @"C:\data\spawns\s1\mcp.json", @"C:\data\spawns\s1\settings.json", "RULES", @"C:\Rooms\lab", "PROMPT", "opus/s1", effort)
-            : SpawnCommands.Claude(ClaudeExe, "opus", @"C:\data\spawns\s1\mcp.json", @"C:\data\spawns\s1\settings.json", "RULES", @"C:\data\spawns\s1", "PROMPT", "opus/s1", effort);
+            ? SpawnCommands.ClaudeInDirectory(ClaudeExe, "opus", "/data/spawns/s1/mcp.json", "/data/spawns/s1/settings.json", "RULES", "/Rooms/lab", "PROMPT", "opus/s1", effort)
+            : SpawnCommands.Claude(ClaudeExe, "opus", "/data/spawns/s1/mcp.json", "/data/spawns/s1/settings.json", "RULES", "/data/spawns/s1", "PROMPT", "opus/s1", effort);
         if (effort is null) Assert.DoesNotContain("--effort", spec.Arguments);
         else Assert.Equal(["--effort", effort], spec.Arguments.TakeLast(2));
     }
@@ -167,8 +167,8 @@ public sealed class SpawnCommandsTests
     public void Codex_command_line_carries_the_effort_config_only_when_one_is_given(bool inDirectory, string? effort)
     {
         var spec = inDirectory
-            ? SpawnCommands.CodexInDirectory(CodexShim, "gpt-6-astra", "http://127.0.0.1:8790/mcp", "tok456", @"C:\Rooms\lab", @"C:\data\spawns\s2\last.txt", "PROMPT", "gpt-6-astra/s2", effort)
-            : SpawnCommands.Codex(CodexShim, "gpt-6-astra", "http://127.0.0.1:8790/mcp", "tok456", @"C:\data\spawns\s2", @"C:\data\spawns\s2\last.txt", "PROMPT", "gpt-6-astra/s2", effort);
+            ? SpawnCommands.CodexInDirectory(CodexCli, "gpt-6-astra", "http://127.0.0.1:8790/mcp", "tok456", "/Rooms/lab", "/data/spawns/s2/last.txt", "PROMPT", "gpt-6-astra/s2", effort)
+            : SpawnCommands.Codex(CodexCli, "gpt-6-astra", "http://127.0.0.1:8790/mcp", "tok456", "/data/spawns/s2", "/data/spawns/s2/last.txt", "PROMPT", "gpt-6-astra/s2", effort);
         AssertEffortConfig(spec, effort);
     }
 
@@ -185,10 +185,10 @@ public sealed class SpawnCommandsTests
     [Fact]
     public void M9_A6_codex_directory_command_line_runs_in_the_room_with_json_and_network_and_without_the_repo_check_skip()
     {
-        var spec = SpawnCommands.CodexInDirectory(CodexShim, "gpt-6-astra", "http://127.0.0.1:8790/mcp", "tok456", @"C:\Rooms\lab", @"C:\data\spawns\s2\last.txt", "PROMPT", "gpt-6-astra/s2");
-        Assert.Equal(@"C:\Windows\System32\cmd.exe", spec.FileName);
+        var spec = SpawnCommands.CodexInDirectory(CodexCli, "gpt-6-astra", "http://127.0.0.1:8790/mcp", "tok456", "/Rooms/lab", "/data/spawns/s2/last.txt", "PROMPT", "gpt-6-astra/s2");
+        Assert.Equal("/tools/codex", spec.FileName);
         Assert.Equal(
-            ["/d", "/c", @"C:\tools\codex.cmd", "exec", "--ephemeral", "--ignore-user-config", "--json",
+            ["exec", "--ephemeral", "--ignore-user-config", "--json",
              "-c", "mcp_servers.chopitup.url=http://127.0.0.1:8790/mcp",
              "-c", "mcp_servers.chopitup.bearer_token_env_var=CHOPITUP_TOKEN",
              "-c", "mcp_servers.chopitup.startup_timeout_sec=20",
@@ -196,11 +196,11 @@ public sealed class SpawnCommandsTests
              "-c", "mcp_servers.chopitup.default_tools_approval_mode=approve",
              "-c", "sandbox_workspace_write.network_access=true",
              "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
-             "-s", "workspace-write", "-c", "windows.sandbox=mxc", "-c", "approval_policy=never",
-             "-C", @"C:\Rooms\lab", "-m", "gpt-6-astra",
-             "--color", "never", "-o", @"C:\data\spawns\s2\last.txt", "-"],
+             "-s", "workspace-write", "-c", "approval_policy=never",
+             "-C", "/Rooms/lab", "-m", "gpt-6-astra",
+             "--color", "never", "-o", "/data/spawns/s2/last.txt", "-"],
             spec.Arguments);
-        Assert.Equal(@"C:\Rooms\lab", spec.WorkingDirectory);
+        Assert.Equal("/Rooms/lab", spec.WorkingDirectory);
         Assert.Equal("tok456", spec.Environment["CHOPITUP_TOKEN"]);
         Assert.DoesNotContain(spec.Arguments, a => a.Contains("tok456"));
         Assert.DoesNotContain("--skip-git-repo-check", spec.Arguments);
@@ -208,7 +208,7 @@ public sealed class SpawnCommandsTests
 
     private static readonly string[] SandboxBlock =
         ["-c", "mcp_servers.chopitup.default_tools_approval_mode=approve", "-c", "sandbox_workspace_write.network_access=true",
-         "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true", "-s", "workspace-write", "-c", "windows.sandbox=mxc", "-c", "approval_policy=never"];
+         "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true", "-s", "workspace-write", "-c", "approval_policy=never"];
 
     /// <summary>Every Codex shape runs under Codex's own Windows sandbox with no escalation and no
     /// reviewer (measured on codex-cli 0.169.1: `--ignore-user-config` drops the owner's
@@ -221,8 +221,8 @@ public sealed class SpawnCommandsTests
     public void Every_codex_shape_runs_sandboxed_with_no_escalation(bool inDirectory, string? effort, bool artifacts, int toolTimeout)
     {
         var spec = inDirectory
-            ? SpawnCommands.CodexInDirectory(CodexShim, "gpt-6-astra", "http://127.0.0.1:8790/mcp", "t", @"C:\Rooms\lab", @"C:\d\last.txt", "P", "l", effort, toolTimeout, artifacts ? @"C:\Rooms\lab.artifacts" : null)
-            : SpawnCommands.Codex(CodexShim, "gpt-6-astra", "http://127.0.0.1:8790/mcp", "t", @"C:\d", @"C:\d\last.txt", "P", "l", effort);
+            ? SpawnCommands.CodexInDirectory(CodexCli, "gpt-6-astra", "http://127.0.0.1:8790/mcp", "t", "/Rooms/lab", "/d/last.txt", "P", "l", effort, toolTimeout, artifacts ? "/Rooms/lab.artifacts" : null)
+            : SpawnCommands.Codex(CodexCli, "gpt-6-astra", "http://127.0.0.1:8790/mcp", "t", "/d", "/d/last.txt", "P", "l", effort);
         var joined = string.Join('\u0001', spec.Arguments);
         Assert.Contains(string.Join('\u0001', SandboxBlock), joined);
         Assert.All(new[] { "--approve-for-me", "--dangerously-bypass-approvals-and-sandbox", "danger-full-access", "approvals_reviewer", "--full-auto" },
@@ -234,7 +234,7 @@ public sealed class SpawnCommandsTests
     [Fact]
     public void ClaudeInDirectory_can_be_given_the_run_tools_allowlist_which_adds_run_gate_and_the_job_tools()
     {
-        var spec = SpawnCommands.ClaudeInDirectory(ClaudeExe, "opus", @"C:\data\spawns\s1\mcp.json", @"C:\data\spawns\s1\settings.json", "RULES", @"C:\Rooms\lab", "PROMPT", "opus/s1", effort: null, allowedTools: SpawnCommands.ClaudeRunToolsAllowed);
+        var spec = SpawnCommands.ClaudeInDirectory(ClaudeExe, "opus", "/data/spawns/s1/mcp.json", "/data/spawns/s1/settings.json", "RULES", "/Rooms/lab", "PROMPT", "opus/s1", effort: null, allowedTools: SpawnCommands.ClaudeRunToolsAllowed);
         var allowed = spec.Arguments[spec.Arguments.ToList().IndexOf("--allowedTools") + 1];
         Assert.Equal(SpawnCommands.ClaudeDirectoryToolsAllowed + ",mcp__chopitup__run_gate,mcp__chopitup__start_job,mcp__chopitup__job_status,mcp__chopitup__cancel_job", allowed);
         // The built-in --tools list (never the allowlist) is what actually enables Bash etc; unaffected.
@@ -246,7 +246,7 @@ public sealed class SpawnCommandsTests
     [Fact]
     public void CodexInDirectory_can_be_given_a_longer_tool_timeout_for_a_run_gate_that_may_run_thirty_minutes()
     {
-        var spec = SpawnCommands.CodexInDirectory(CodexShim, "gpt-6-astra", "http://127.0.0.1:8790/mcp", "tok456", @"C:\Rooms\lab", @"C:\data\spawns\s2\last.txt", "PROMPT", "gpt-6-astra/s2", effort: null, toolTimeoutSeconds: 1800);
+        var spec = SpawnCommands.CodexInDirectory(CodexCli, "gpt-6-astra", "http://127.0.0.1:8790/mcp", "tok456", "/Rooms/lab", "/data/spawns/s2/last.txt", "PROMPT", "gpt-6-astra/s2", effort: null, toolTimeoutSeconds: 1800);
         Assert.Contains("mcp_servers.chopitup.tool_timeout_sec=1800", spec.Arguments);
         Assert.DoesNotContain("mcp_servers.chopitup.tool_timeout_sec=60", spec.Arguments);
     }
@@ -274,7 +274,7 @@ public sealed class SpawnCommandsTests
     [Fact]
     public void ClaudeInDirectory_sets_both_mcp_timeout_env_vars_together()
     {
-        var spec = SpawnCommands.ClaudeInDirectory(ClaudeExe, "opus", @"C:\data\spawns\s1\mcp.json", @"C:\data\spawns\s1\settings.json", "RULES", @"C:\Rooms\lab", "PROMPT", "opus/s1", effort: null, mcpToolTimeoutMs: 1_500_000);
+        var spec = SpawnCommands.ClaudeInDirectory(ClaudeExe, "opus", "/data/spawns/s1/mcp.json", "/data/spawns/s1/settings.json", "RULES", "/Rooms/lab", "PROMPT", "opus/s1", effort: null, mcpToolTimeoutMs: 1_500_000);
         Assert.Equal("1500000", spec.Environment[SpawnCommands.ClaudeMcpToolTimeoutEnvVar]);
         Assert.Equal("1500000", spec.Environment[SpawnCommands.ClaudeMcpIdleTimeoutEnvVar]);
         Assert.Equal(2, spec.Environment.Count);
@@ -289,7 +289,7 @@ public sealed class SpawnCommandsTests
         using (var doc = JsonDocument.Parse(withoutParam))
             Assert.False(doc.RootElement.GetProperty("mcpServers").GetProperty("chopitup").TryGetProperty("timeout", out _));
 
-        var spec = SpawnCommands.ClaudeInDirectory(ClaudeExe, "opus", @"C:\data\spawns\s1\mcp.json", @"C:\data\spawns\s1\settings.json", "RULES", @"C:\Rooms\lab", "PROMPT", "opus/s1");
+        var spec = SpawnCommands.ClaudeInDirectory(ClaudeExe, "opus", "/data/spawns/s1/mcp.json", "/data/spawns/s1/settings.json", "RULES", "/Rooms/lab", "PROMPT", "opus/s1");
         Assert.Empty(spec.Environment);
     }
 }

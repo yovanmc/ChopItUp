@@ -74,19 +74,7 @@ public sealed class SkillImportTests : IDisposable
         return dir;
     }
 
-    private static void CreateJunction(string linkPath, string targetPath)
-    {
-        var psi = new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{linkPath}\" \"{targetPath}\"")
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        using var p = Process.Start(psi)!;
-        p.WaitForExit();
-        if (p.ExitCode != 0) throw new IOException($"mklink /J failed: {p.StandardError.ReadToEnd()}");
-    }
+    private static void CreateJunction(string linkPath, string targetPath) => Directory.CreateSymbolicLink(linkPath, targetPath);
 
     [Fact]
     public void Refuses_when_the_source_directory_does_not_exist()
@@ -319,27 +307,6 @@ public sealed class SkillImportTests : IDisposable
 
         Assert.Equal(SkillImportOutcome.Ok, result.Outcome);
         Assert.Equal(replacement, File.ReadAllText(Path.Combine(_skillsRoot, "demo", "SKILL.md")));
-    }
-
-    [Fact]
-    public void A_swap_fails_and_leaves_the_installed_skill_intact_when_a_reader_never_releases()
-    {
-        var source = NewSourceDir("demo", ValidSkillBody);
-        Assert.Equal(SkillImportOutcome.Ok, SkillImport.Run(source, _skillsRoot, force: false, _hashes).Outcome);
-        var before = File.ReadAllBytes(Path.Combine(_skillsRoot, "demo", "SKILL.md"));
-        var beforeHash = _hashes.Expected("demo");
-        File.WriteAllText(Path.Combine(source, "SKILL.md"), "---\nname: demo\ndescription: v2.\n---\n# v2\n");
-
-        using var handle = new FileStream(Path.Combine(_skillsRoot, "demo", "SKILL.md"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-
-        var result = SkillImport.Run(source, _skillsRoot, force: true, _hashes);
-
-        Assert.Equal(SkillImportOutcome.IoFailure, result.Outcome);
-        Assert.Contains("reader", result.Message, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(before, File.ReadAllBytes(Path.Combine(_skillsRoot, "demo", "SKILL.md")));
-        Assert.Equal(beforeHash, _hashes.Expected("demo"));
-        Assert.False(Directory.Exists(Path.Combine(_skillsRoot, "demo.replaced")));
-        Assert.False(Directory.Exists(Path.Combine(_skillsRoot, "demo.importing")));
     }
 
     // The whole-tree manifest

@@ -9,19 +9,15 @@ Rules live in CLAUDE.md, live checks and runbooks in docs/verification.md.
 - `src/ChopItUp.Hub/Program.cs` - hub exe: `HubOptions.Parse`, then `HostCommands.Run` or `HubHost.Build`
 - `src/ChopItUp.Hub/Hosting/HubHost.cs` - composition root: loopback Kestrel, `/mcp`, SignalR `/hub/rooms`, every `Map*Api`
 - `src/ChopItUp.Hub/client/src/main.tsx` - React client entry
-- `src/ChopItUp.Desktop/App.xaml.cs` - desktop shell start: `HubChild` starts or attaches the hub, then `MainWindow`
 - `tools/Invoke-AffectedTests.ps1` - local test gate; selection in `tools/affected-tests.mjs` and `tools/affected-tests.json`
-- `tools/Deploy-ChopItUp.ps1` - release deploy of both exes
 - `.github/workflows/ci.yml` - CI: affected selector plus selector tests
 
 ## Modules
 - `src/ChopItUp.Core/` - domain and SQLite: `Storage/` (`ChopDb` schema and migrations, `*Store`), `Model/`, `Messaging/` (mentions), `Memory/`, `Skills/` (slash commands)
 - `src/ChopItUp.Hub/` - ASP.NET Core + `ModelContextProtocol.AspNetCore` + SignalR: `Hosting/` (options, CLI commands, host configs), `Mcp/` (MCP tools), `Web/` (`*Api.cs` endpoints), `Spawning/` (spawner, exchanges, runs, prompts), `Security/` (tokens, peer check), `Memory/`, `Skills/`, `Rooms/`, `Git/`, `Realtime/`
-- `src/ChopItUp.Hub/client/` - React + Vite + TS client: `src/api.ts`, `src/types.ts`, one component per file, `src/shell/` desktop bridge
-- `src/ChopItUp.Desktop/` - WPF + WebView2 shell: `Hub/` child hub process, `Bridge/` host bridge, tray, single instance
+- `src/ChopItUp.Hub/client/` - React + Vite + TS client: `src/api.ts`, `src/types.ts`, one component per file, `src/shell/` desktop bridge (no Mac shell yet)
 - `tests/ChopItUp.Core.Tests/` - folders mirror `src/ChopItUp.Core/`; every `tests/` project is xUnit, one per src project
 - `tests/ChopItUp.Hub.Tests/` - check the root first: it holds every `*ApiTests.cs`, `HubTestHost.cs` and the hosting, realtime, token and room-tool tests; subfolders mirror `src/ChopItUp.Hub/` where present; shared resources in `docs/testing/hub-test-resources.md`
-- `tests/ChopItUp.Desktop.Tests/` - desktop shell tests
 - `tools/` - dev only, never referenced by `src/`: `Invoke-*Check.ps1` and `Invoke-*DryRun.ps1` checks (`Invoke-M2DryRun.ps1` is the migration dry run), `Build-RoomSkill.ps1`, `Measure-TestTimings.ps1`
 - `tools/ChopItUp.Corpus/` - builds synthetic corpora for dry runs
 - `tools/skills/` - room skills: `roadmap-hub/` overlay and gates, small fixture skills for checks
@@ -36,7 +32,7 @@ Rules live in CLAUDE.md, live checks and runbooks in docs/verification.md.
 - To change CLI flags, host configs or tokens, start in `src/ChopItUp.Hub/Hosting/`, then `src/ChopItUp.Hub/Security/`
 - To change memory export, import or git, start in `src/ChopItUp.Hub/Memory/`, tests in `tests/ChopItUp.Hub.Tests/Memory/`, runbook in `docs/verification.md`
 - To change a skill or the room roadmap overlay, start in `src/ChopItUp.Hub/Skills/` or `tools/skills/roadmap-hub/`, tests in `tests/ChopItUp.Hub.Tests/Skills/`
-- To change deploy, start in `tools/Deploy-ChopItUp.ps1`, tests in `tests/ChopItUp.Hub.Tests/DeployScriptTests.cs`
+- To change process confinement or the owner peer check, start in `src/ChopItUp.Hub/Spawning/SpawnJobs.cs` and `MacProcesses.cs`, then `src/ChopItUp.Hub/Security/`
 
 ## Skip
 - `src/ChopItUp.Hub/wwwroot/` - built client, the Vite output

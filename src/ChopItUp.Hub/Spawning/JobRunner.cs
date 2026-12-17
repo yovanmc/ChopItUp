@@ -22,8 +22,8 @@ public sealed record JobSettings(string GpuLockPath, TimeSpan? LockPoll = null, 
 }
 
 /// <summary>Runs the background jobs spawns start with <c>start_job</c>. Each job is a pwsh script
-/// written into its own folder under the room's artifacts folder (<c>jobs\j&lt;id&gt;-&lt;hex&gt;\</c>),
-/// run in that folder with its output in <c>job.log</c>, inside a kill-on-close job object of
+/// written into its own folder under the room's artifacts folder (<c>jobs/j&lt;id&gt;-&lt;hex&gt;/</c>),
+/// run in that folder with its output in <c>job.log</c>, inside a job of
 /// <see cref="SpawnJobs"/>, so it dies with the hub and the owner-peer check treats it as inside. Its
 /// environment drops every <c>CHOPITUP</c> variable and both vendor API key variables, so it carries
 /// neither the spawn bearer nor the shell's owner bearer.
@@ -57,10 +57,9 @@ public sealed class JobRunner(JobStore store, SpawnJobs tracker, SpawnerService 
 
     private enum Phase { Pending, Running, Ended }
 
-    private sealed class Live(Job job, List<FileStream> scripts)
+    private sealed class Live(Job job)
     {
         public Job Job { get; } = job;
-        public List<FileStream> Scripts { get; } = scripts;
         public object Gate { get; } = new();
         public Phase Phase { get; set; } = Phase.Pending;
         public string? StopStatus { get; set; }
@@ -80,26 +79,23 @@ public sealed class JobRunner(JobStore store, SpawnJobs tracker, SpawnerService 
         var job = store.Start(roomId, runId, authorId, command, cancelCommand, gpu, timeoutMinutes,
             id => Path.Combine(artifactsFolder, RoomArtifacts.JobsFolder, $"{Job.NameFor(id)}-{Guid.NewGuid().ToString("N")[..8]}"),
             clock.GetUtcNow());
-        var scripts = new List<FileStream>();
         try
         {
+            // The folder's scripts are a record for the owner. What runs is a fresh copy of the text in
+            // the job's row: a spawn that can write the artifacts folder cannot swap the code between
+            // the start note and the run, which may wait hours for the GPU.
             if (Directory.Exists(job.Folder)) throw new IOException($"'{job.Folder}' already exists");
             Directory.CreateDirectory(job.Folder);
             File.WriteAllText(Path.Combine(job.Folder, ScriptFile), command);
             if (cancelCommand is not null) File.WriteAllText(Path.Combine(job.Folder, CancelFile), cancelCommand);
-            // Held read-only until the job ends: a spawn that can write the artifacts folder cannot
-            // swap the code between the start note and the run, which may wait hours for the GPU.
-            scripts.Add(HoldReadOnly(Path.Combine(job.Folder, ScriptFile)));
-            if (cancelCommand is not null) scripts.Add(HoldReadOnly(Path.Combine(job.Folder, CancelFile)));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            foreach (var held in scripts) held.Dispose();
             store.End(job.Id, JobStatus.Failed, null, clock.GetUtcNow());
             store.MarkNoted(job.Id, clock.GetUtcNow());   // the tool's refusal is the report
             throw new IOException(e.Message, e);
         }
-        var live = new Live(job, scripts);
+        var live = new Live(job);
         _live[job.Id] = live;
         spawner.TrackJob(roomId, job.Name, TimeSpan.FromMinutes(timeoutMinutes),
             reason => StopAsync(job.Id, reason == JobStopReason.TimedOut ? JobStatus.TimedOut : JobStatus.Stopped).GetAwaiter().GetResult());
@@ -159,20 +155,20 @@ public sealed class JobRunner(JobStore store, SpawnJobs tracker, SpawnerService 
             lock (live.Gate) live.Phase = Phase.Ended;
             _live.TryRemove(job.Id, out _);
             live.Stop.Dispose();
-            foreach (var held in live.Scripts) held.Dispose();
         }
         Finish(job, status, exitCode, failure, report: !_stopping);
     }
 
     /// <summary>Starts the process unless a stop came first, waits for it to exit or be stopped, then
-    /// closes its job object and drains its output.</summary>
+    /// releases its job (killing what is left) and drains its output.</summary>
     private async Task<(string Status, int? ExitCode, string? Failure)> RunProcessAsync(Live live, GpuLock.Lease? lease)
     {
         var job = live.Job;
         if (job.Gpu && lease is null) return (live.StopStatus ?? JobStatus.Stopped, null, null);
 
         var shell = settings.ResolveShell();
-        var psi = ShellStart(shell, job.Folder, ScriptFile);
+        using var copy = ScriptCopy.Of(job.Command, ScriptFile);
+        var psi = ShellStart(shell, job.Folder, copy.Path);
         psi.Environment["CHOPITUP_JOB_DIR"] = job.Folder;
         psi.Environment["CHOPITUP_ARTIFACTS"] = Path.GetDirectoryName(Path.GetDirectoryName(job.Folder))!;
 
@@ -196,7 +192,7 @@ public sealed class JobRunner(JobStore store, SpawnJobs tracker, SpawnerService 
             catch (OperationCanceledException)
             {
                 stopped = live.StopStatus ?? JobStatus.Stopped;
-                if (job.CancelCommand is not null) await RunCancelAsync(job, Path.Combine(job.Folder, CancelFile), job.Folder);
+                if (job.CancelCommand is not null) await RunTempCancelAsync(job, job.CancelCommand, job.Folder);
                 KillTree(process);
                 try { await process.WaitForExitAsync(CancellationToken.None).WaitAsync(DrainGrace); }
                 catch (TimeoutException) { }
@@ -209,7 +205,7 @@ public sealed class JobRunner(JobStore store, SpawnJobs tracker, SpawnerService 
         }
         finally
         {
-            jobObject.Dispose();   // kill-on-close: a helper the job left running dies here
+            jobObject.Dispose();   // release: a helper the job left running dies here
         }
         try { await pumps.WaitAsync(DrainGrace); }
         catch (TimeoutException) { }
@@ -233,30 +229,43 @@ public sealed class JobRunner(JobStore store, SpawnJobs tracker, SpawnerService 
         }
     }
 
-    private static FileStream HoldReadOnly(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-
-    /// <summary>Runs <paramref name="command"/> from a script in a fresh temp folder (never in a folder
-    /// a spawn can write), then deletes the folder. For a dead holder's or a lost job's cancel command,
-    /// whose text comes from the hub's own records.</summary>
-    private async Task RunTempCancelAsync(Job job, string command, string workingDirectory)
+    /// <summary>A script written from the hub's own record into a fresh temp folder (never a folder a
+    /// spawn can write), deleted with the folder on dispose.</summary>
+    private sealed class ScriptCopy : IDisposable
     {
-        DirectoryInfo? temp = null;
-        try
+        private readonly DirectoryInfo _folder;
+        public string Path { get; }
+
+        private ScriptCopy(DirectoryInfo folder, string path) => (_folder, Path) = (folder, path);
+
+        public static ScriptCopy Of(string text, string fileName)
         {
-            temp = Directory.CreateTempSubdirectory("chopitup_job_");
-            var script = Path.Combine(temp.FullName, CancelFile);
-            await File.WriteAllTextAsync(script, command);
-            await RunCancelAsync(job, script, Directory.Exists(workingDirectory) ? workingDirectory : temp.FullName);
+            var folder = Directory.CreateTempSubdirectory("chopitup_job_");
+            var path = System.IO.Path.Combine(folder.FullName, fileName);
+            File.WriteAllText(path, text);
+            return new ScriptCopy(folder, path);
         }
-        catch (Exception e) { Console.Error.WriteLine($"job {job.Name}: cancel command failed: {e.GetType().Name}: {e.Message}"); }
-        finally
+
+        public void Dispose()
         {
-            try { temp?.Delete(recursive: true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            try { _folder.Delete(recursive: true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
     }
 
+    /// <summary>Runs <paramref name="command"/> from a <see cref="ScriptCopy"/>. For every cancel
+    /// command, whose text comes from the hub's own records.</summary>
+    private async Task RunTempCancelAsync(Job job, string command, string workingDirectory)
+    {
+        try
+        {
+            using var copy = ScriptCopy.Of(command, CancelFile);
+            await RunCancelAsync(job, copy.Path, Directory.Exists(workingDirectory) ? workingDirectory : Path.GetDirectoryName(copy.Path)!);
+        }
+        catch (Exception e) { Console.Error.WriteLine($"job {job.Name}: cancel command failed: {e.GetType().Name}: {e.Message}"); }
+    }
+
     /// <summary>Runs the cancel script at <paramref name="script"/> in
-    /// <paramref name="workingDirectory"/>, inside a job object, for at most
+    /// <paramref name="workingDirectory"/>, inside a job, for at most
     /// <see cref="JobSettings.CancelLimit"/>. Never throws.</summary>
     private async Task RunCancelAsync(Job job, string script, string workingDirectory)
     {
@@ -298,10 +307,11 @@ public sealed class JobRunner(JobStore store, SpawnJobs tracker, SpawnerService 
     }
 
     /// <summary>Starts <paramref name="process"/> and confines it with <paramref name="track"/>. A
-    /// live child the hub cannot confine is killed, never left running outside a job object, and the
+    /// live child the hub cannot confine is killed, never left running outside a job, and the
     /// failure is rethrown.</summary>
     internal static IDisposable StartConfined(Process process, Func<Process, IDisposable> track)
     {
+        SpawnJobs.Stamp(process.StartInfo);   // after ShellStart drops every CHOPITUP variable
         process.Start();
         try { return track(process); }
         catch

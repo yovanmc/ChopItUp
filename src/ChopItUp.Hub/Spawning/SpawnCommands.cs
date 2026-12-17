@@ -5,8 +5,7 @@ namespace ChopItUp.Hub.Spawning;
 /// <summary>The two command lines, verbatim from measured runs. Pure: builds a
 /// <see cref="ProcessSpec"/>, touches nothing. The token never appears in an argument: Claude reads
 /// it from the per-spawn <c>mcp.json</c>, Codex from <see cref="TokenEnvVar"/>; both CLIs take the
-/// prompt on stdin (a Windows command line is capped at 32,767 characters and a transcript is
-/// longer).</summary>
+/// prompt on stdin (a transcript can outgrow a command line, and stdin has no cap).</summary>
 public static class SpawnCommands
 {
     public const string McpServerName = "chopitup";
@@ -61,29 +60,27 @@ public static class SpawnCommands
         }, new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine;
     }
 
-    /// <summary>Codex's own sandbox for every Codex spawn, measured on codex-cli 0.169.1 through the
-    /// hub's cmd.exe launch shape. `--ignore-user-config` also drops the owner's <c>[windows] sandbox</c>
-    /// and <c>sandbox_mode</c>, so without these a shell command runs with no sandbox at all. `mxc` is
-    /// the Windows sandbox whose HTTPS works (`unelevated` fails schannel with SEC_E_NO_CREDENTIALS);
-    /// an unknown value makes Codex exit rather than run unsandboxed. `approval_policy=never` means a
-    /// blocked command fails back to the model: no escalation, no reviewer (`--approve-for-me` let a
-    /// reviewer approve a write outside the room). Excluding the TMP variable keeps the owner's real
-    /// %TEMP% read-only while the container's own temp folder still works. The hub's MCP tools are
-    /// pre-approved, so start_job, cancel_job and run_gate reach the hub. Writes are confined to the
-    /// working directory and any <c>--add-dir</c>; reads are not confined, and user package caches
-    /// (an uncached NuGet package, for one) cannot be written.</summary>
+    /// <summary>Codex's own sandbox for every Codex spawn. `--ignore-user-config` also drops the
+    /// owner's `sandbox_mode`, so without these a shell command runs with no sandbox at all. On macOS
+    /// `workspace-write` runs commands under Codex's Seatbelt profile (measured on Windows with
+    /// codex-cli 0.169.1, not yet live on this Mac). `approval_policy=never` means a blocked command
+    /// fails back to the model: no escalation, no reviewer (`--approve-for-me` let a reviewer approve a
+    /// write outside the room). Excluding the TMPDIR variable keeps the owner's real temp folder
+    /// read-only. The hub's MCP tools are pre-approved, so start_job, cancel_job and run_gate reach the
+    /// hub. Writes are confined to the working directory and any <c>--add-dir</c>; reads are not
+    /// confined, and user package caches (an uncached NuGet package, for one) cannot be written.</summary>
     public static readonly IReadOnlyList<string> CodexSandbox =
     [
         "-c", $"mcp_servers.{McpServerName}.default_tools_approval_mode=approve",
         "-c", "sandbox_workspace_write.network_access=true",
         "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
-        "-s", "workspace-write", "-c", "windows.sandbox=mxc", "-c", "approval_policy=never",
+        "-s", "workspace-write", "-c", "approval_policy=never",
     ];
 
     /// <summary>A plain-room Codex spawn under <see cref="CodexSandbox"/>, confined to its scratch
     /// folder; `--ignore-user-config` keeps the owner's config.toml out while auth still comes from
     /// CODEX_HOME (verified); `-c` values are literal strings when they are not TOML, so no quotes
-    /// and no cmd.exe quoting hazards; `-` reads the prompt from stdin. <paramref name="effort"/> is
+    /// so nothing needs shell quoting; `-` reads the prompt from stdin. <paramref name="effort"/> is
     /// passed as `-c model_reasoning_effort=&lt;value&gt;` (null appends nothing); measured on
     /// codex-cli 0.153.3, the override binds per spawn and `high` is a value the CLI/API accepts.
     /// `--json` carries the web search and command items the room note lists; the final text still

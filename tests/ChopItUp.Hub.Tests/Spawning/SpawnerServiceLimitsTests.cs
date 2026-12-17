@@ -253,7 +253,7 @@ public sealed class SpawnerServiceLimitsTests
 
         await Post(host, "plain", "@sonnet hello");
         await runner.NextSpecAsync(Wait);
-        await WaitForNoteContaining(host, "plain", "@sonnet hit a usage limit (\"You've hit your monthly spend limit.\") with no reset time given, so it is not asked again. Raw output: spawn-failures\\");
+        await WaitForNoteContaining(host, "plain", "@sonnet hit a usage limit (\"You've hit your monthly spend limit.\") with no reset time given, so it is not asked again. Raw output: spawn-failures/");
 
         clock.Advance(TimeSpan.FromDays(2));
         Assert.True(await runner.NoSpecWithin(TimeSpan.FromMilliseconds(400)));
@@ -295,9 +295,9 @@ public sealed class SpawnerServiceLimitsTests
 
         await Post(host, "plain", "@sonnet hello");
         await runner.NextSpecAsync(Wait);
-        var note = await WaitForNoteContaining(host, "plain", "@sonnet exited with code 2 without replying. Raw output: spawn-failures\\");
+        var note = await WaitForNoteContaining(host, "plain", "@sonnet exited with code 2 without replying. Raw output: spawn-failures/");
 
-        var relative = note.Body[(note.Body.IndexOf("spawn-failures\\", StringComparison.Ordinal))..].Split(' ')[0];
+        var relative = note.Body[(note.Body.IndexOf("spawn-failures/", StringComparison.Ordinal))..].Split(' ')[0];
         var file = Path.Combine(host.Services.GetRequiredService<HubOptions>().DataDir, relative);
         var text = File.ReadAllText(file);
         Assert.Contains("== stdout ==\npartial stdout é", text);

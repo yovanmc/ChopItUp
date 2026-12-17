@@ -6,20 +6,12 @@
       "suite": null
     },
     {
-      "path": "src/ChopItUp.Desktop/ChopItUp.Desktop.csproj",
-      "suite": null
-    },
-    {
       "path": "src/ChopItUp.Hub/ChopItUp.Hub.csproj",
       "suite": null
     },
     {
       "path": "tests/ChopItUp.Core.Tests/ChopItUp.Core.Tests.csproj",
       "suite": "ChopItUp.Core.Tests"
-    },
-    {
-      "path": "tests/ChopItUp.Desktop.Tests/ChopItUp.Desktop.Tests.csproj",
-      "suite": "ChopItUp.Desktop.Tests"
     },
     {
       "path": "tests/ChopItUp.Hub.Tests/ChopItUp.Hub.Tests.csproj",
@@ -44,10 +36,6 @@
   ],
   "contractReaders": [],
   "nonReaders": {
-    "tests/ChopItUp.Desktop.Tests/BootPageTests.cs": "asserts the desktop boot page's own inline postMessage script, not the web client",
-    "tests/ChopItUp.Desktop.Tests/NavigationPolicyTests.cs": "index.html appears only as a URL string in navigation-policy cases",
-    "tests/ChopItUp.Desktop.Tests/ProcessHubFactoryEnvVarTests.cs": "wwwroot appears only in a comment about project references",
-    "tests/ChopItUp.Hub.Tests/DeployScriptTests.cs": "stages a synthetic wwwroot to exercise the deploy script",
     "tests/ChopItUp.Hub.Tests/Rooms/RoomPathsTests.cs": "wwwroot appears only as a forbidden-path string",
     "tests/ChopItUp.Hub.Tests/SpaServingTests.cs": "serves a fabricated wwwroot, independent of the client build"
   },

@@ -15,40 +15,69 @@ public sealed class CliResolverTests : IDisposable
 
     private string PathOf(params string[] dirs) => string.Join(Path.PathSeparator, dirs);
 
-    [Fact]
-    public void A_real_exe_is_run_directly()
+    private static string Executable(string dir, string name)
     {
-        File.WriteAllText(Path.Combine(_dirA, "tool.exe"), "");
+        var path = Path.Combine(dir, name);
+        File.WriteAllText(path, "#!/bin/sh\n");
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return path;
+    }
+
+    [Fact]
+    public void An_executable_on_path_is_run_directly()
+    {
+        var tool = Executable(_dirB, "tool");
         var r = CliResolver.Resolve("tool", PathOf(_dirA, _dirB));
-        Assert.Equal(Path.Combine(_dirA, "tool.exe"), r.FileName);
+        Assert.Equal(tool, r.FileName);
         Assert.Empty(r.LeadingArguments);
+        Assert.Equal(tool, r.ResolvedPath);
     }
 
     [Fact]
-    public void A_cmd_shim_goes_through_cmd_exe_with_d_and_c()
+    public void The_first_directory_on_path_wins()
     {
-        File.WriteAllText(Path.Combine(_dirB, "tool.cmd"), "@echo off");
-        var r = CliResolver.Resolve("tool", PathOf(_dirA, _dirB));
-        Assert.Equal(Path.Combine(Environment.SystemDirectory, "cmd.exe"), r.FileName);
-        Assert.Equal(["/d", "/c", Path.Combine(_dirB, "tool.cmd")], r.LeadingArguments);
-        Assert.Equal(Path.Combine(_dirB, "tool.cmd"), r.ResolvedPath);
+        var first = Executable(_dirA, "tool");
+        Executable(_dirB, "tool");
+        Assert.Equal(first, CliResolver.Resolve("tool", PathOf(_dirA, _dirB)).FileName);
     }
 
     [Fact]
-    public void An_exe_later_on_path_beats_a_shim_earlier_on_path()
+    public void A_file_without_the_execute_bit_is_skipped()
     {
-        File.WriteAllText(Path.Combine(_dirA, "tool.cmd"), "@echo off");
-        File.WriteAllText(Path.Combine(_dirB, "tool.exe"), "");
-        var r = CliResolver.Resolve("tool", PathOf(_dirA, _dirB));
-        Assert.Equal(Path.Combine(_dirB, "tool.exe"), r.FileName);
+        File.WriteAllText(Path.Combine(_dirA, "tool"), "");
+        var real = Executable(_dirB, "tool");
+        Assert.Equal(real, CliResolver.Resolve("tool", PathOf(_dirA, _dirB)).FileName);
     }
 
     [Fact]
-    public void A_missing_tool_names_every_shape_it_looked_for()
+    public void A_directory_with_the_tool_name_is_skipped()
     {
-        var e = Assert.Throws<FileNotFoundException>(() => CliResolver.Resolve("nosuchtool", PathOf(_dirA)));
-        Assert.Contains("nosuchtool.exe", e.Message);
-        Assert.Contains("nosuchtool.cmd", e.Message);
+        Directory.CreateDirectory(Path.Combine(_dirA, "tool"));
+        var real = Executable(_dirB, "tool");
+        Assert.Equal(real, CliResolver.Resolve("tool", PathOf(_dirA, _dirB)).FileName);
+    }
+
+    [Fact]
+    public void The_usual_install_folders_are_searched_after_path()
+    {
+        // An app started from Finder gets launchd's short PATH, without ~/.local/bin or Homebrew.
+        var fallback = Executable(_dirB, "tool");
+        var r = CliResolver.Resolve("tool", PathOf(_dirA), extraDirectories: [_dirB]);
+        Assert.Equal(fallback, r.FileName);
+    }
+
+    [Fact]
+    public void A_missing_tool_names_where_it_looked()
+    {
+        var e = Assert.Throws<FileNotFoundException>(() => CliResolver.Resolve("nosuchtool", PathOf(_dirA), extraDirectories: []));
+        Assert.Contains("'nosuchtool'", e.Message);
+        Assert.Contains(_dirA, e.Message);
+    }
+
+    [Fact]
+    public void Git_resolves_on_this_machine()
+    {
+        Assert.True(File.Exists(CliResolver.Resolve("git").FileName));
     }
 
     public void Dispose()

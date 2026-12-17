@@ -6,3 +6,5 @@
 [assembly: CollectionBehavior(MaxParallelThreads = 2)]
 [assembly: TestCollectionOrderer("ChopItUp.Hub.Tests.SeededTestCollectionOrderer", "ChopItUp.Hub.Tests")]
 [assembly: TestCaseOrderer("ChopItUp.Hub.Tests.SeededTestCaseOrderer", "ChopItUp.Hub.Tests")]
+// The hub and its tests run on macOS only: the tests set Unix file modes and drive libproc.
+[assembly: System.Runtime.Versioning.SupportedOSPlatform("macos")]

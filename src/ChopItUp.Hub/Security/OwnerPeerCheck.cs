@@ -33,42 +33,54 @@ public sealed class OwnerPeerCheck(SpawnJobs jobs) : IOwnerPeerCheck
 
     public OwnerPeerVerdict Check(ConnectionInfo connection)
     {
-        if (!OperatingSystem.IsWindows()) return new OwnerPeerVerdict.Unresolvable("not windows");
         if (connection.RemoteIpAddress is null) return new OwnerPeerVerdict.Unresolvable("no remote address");
         if (connection.LocalIpAddress is null) return new OwnerPeerVerdict.Unresolvable("no local address");
         // Nothing is spawned for this check to be guarding against: with zero live jobs
         // SpawnJobs.Membership can only ever answer Outside, so skip the peer lookup rather than let
         // a lookup failure in this state turn into a lockout the check exists to prevent, not cause.
         if (jobs.LiveCount == 0) return new OwnerPeerVerdict.Allowed();
-        var pid = PeerProcess.OwningPid(new PeerProcess.Endpoints(connection.RemoteIpAddress, connection.RemotePort, connection.LocalIpAddress, connection.LocalPort));
-        if (pid is null) return new OwnerPeerVerdict.Unresolvable($"no established row for {connection.RemoteIpAddress}:{connection.RemotePort} -> {connection.LocalIpAddress}:{connection.LocalPort}");
-        return jobs.Membership(pid.Value, out var entry) switch
-        {
-            JobMembership.Inside => new OwnerPeerVerdict.InsideSpawn(pid.Value, entry!, jobs.TryMarkNoted(entry!)),
-            JobMembership.Unknown => new OwnerPeerVerdict.Unresolvable($"job membership unreadable for pid {pid.Value}"),
-            _ => new OwnerPeerVerdict.Allowed(),
-        };
+        var endpoints = new PeerProcess.Endpoints(connection.RemoteIpAddress, connection.RemotePort, connection.LocalIpAddress, connection.LocalPort);
+        var pids = PeerProcess.OwningPids(endpoints);
+        if (pids.Count == 0) return new OwnerPeerVerdict.Unresolvable(NoHolder(connection));
+        return Judge(pids, _ => true) ?? new OwnerPeerVerdict.Allowed();
     }
 
     public OwnerPeerVerdict? InsideBackgroundJob(ConnectionInfo connection)
     {
-        if (!OperatingSystem.IsWindows() || jobs.LiveBackgroundJobs == 0) return null;
+        if (jobs.LiveBackgroundJobs == 0) return null;
         if (connection.RemoteIpAddress is null || connection.LocalIpAddress is null) return new OwnerPeerVerdict.Unresolvable("no peer address");
         var endpoints = new PeerProcess.Endpoints(connection.RemoteIpAddress, connection.RemotePort, connection.LocalIpAddress, connection.LocalPort);
-        var pid = PeerProcess.OwningPid(endpoints);
-        for (var attempt = 1; pid is null && attempt < LookupAttempts; attempt++)
+        var pids = PeerProcess.OwningPids(endpoints);
+        for (var attempt = 1; pids.Count == 0 && attempt < LookupAttempts; attempt++)
         {
             Thread.Sleep(LookupRetry);
-            pid = PeerProcess.OwningPid(endpoints);
+            pids = PeerProcess.OwningPids(endpoints);
         }
-        if (pid is null) return new OwnerPeerVerdict.Unresolvable($"no established row for {connection.RemoteIpAddress}:{connection.RemotePort} -> {connection.LocalIpAddress}:{connection.LocalPort}");
-        return jobs.Membership(pid.Value, out var entry) switch
-        {
-            JobMembership.Inside when entry!.Kind == SpawnJobKind.BackgroundJob => new OwnerPeerVerdict.InsideSpawn(pid.Value, entry, jobs.TryMarkNoted(entry)),
-            JobMembership.Unknown => new OwnerPeerVerdict.Unresolvable($"job membership unreadable for pid {pid.Value}"),
-            _ => null,
-        };
+        if (pids.Count == 0) return new OwnerPeerVerdict.Unresolvable(NoHolder(connection));
+        return Judge(pids, entry => entry.Kind == SpawnJobKind.BackgroundJob);
     }
+
+    /// <summary>Every holder of the socket is asked: one inside a counted job refuses, then one whose
+    /// membership cannot be read refuses, and only when every holder is outside is the answer null.</summary>
+    private OwnerPeerVerdict? Judge(IReadOnlyList<int> pids, Func<SpawnJobEntry, bool> counts)
+    {
+        OwnerPeerVerdict? unknown = null;
+        foreach (var pid in pids)
+        {
+            switch (jobs.Membership(pid, out var entry))
+            {
+                case JobMembership.Inside when counts(entry!):
+                    return new OwnerPeerVerdict.InsideSpawn(pid, entry!, jobs.TryMarkNoted(entry!));
+                case JobMembership.Unknown:
+                    unknown ??= new OwnerPeerVerdict.Unresolvable($"job membership unreadable for pid {pid}");
+                    break;
+            }
+        }
+        return unknown;
+    }
+
+    private static string NoHolder(ConnectionInfo c) =>
+        $"no process of this user holds {c.RemoteIpAddress}:{c.RemotePort} -> {c.LocalIpAddress}:{c.LocalPort}";
 }
 
 /// <summary>`--owner-peer-check off`: every owner-class request is allowed wherever it comes from.

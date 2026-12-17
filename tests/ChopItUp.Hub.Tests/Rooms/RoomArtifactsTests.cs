@@ -7,12 +7,12 @@ namespace ChopItUp.Hub.Tests.Rooms;
 public sealed class RoomArtifactsTests : IDisposable
 {
     private static readonly RoomPathRules Rules = RoomPathRules.ForHub(
-        dataDir: @"C:\hub\data", installDir: @"C:\hub\app", userProfile: @"C:\Users\hub-owner", getEnv: _ => null);
+        dataDir: "/hub/data", installDir: "/hub/app", userProfile: "/Users/hub-owner");
 
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "chopitup_artifacts_" + Guid.NewGuid().ToString("N"));
     private readonly MessageStore _store;
     private readonly RoomArtifacts _artifacts;
-    private readonly List<string> _junctions = [];
+    private readonly List<string> _links = [];
 
     public RoomArtifactsTests()
     {
@@ -26,7 +26,7 @@ public sealed class RoomArtifactsTests : IDisposable
 
     public void Dispose()
     {
-        foreach (var link in _junctions) Directory.Delete(link);
+        foreach (var link in _links) Directory.Delete(link);
         TestDirs.DeleteTree(_dir);
     }
 
@@ -51,13 +51,10 @@ public sealed class RoomArtifactsTests : IDisposable
         Assert.True(File.Exists(Path.Combine(first.Path!, "kept.png")));
     }
 
-    private void Junction(string link, string target)
+    private void Link(string link, string target)
     {
-        _junctions.Add(link);
-        using var mklink = Process.Start(new ProcessStartInfo("cmd.exe", $"/d /c mklink /J \"{link}\" \"{target}\"")
-        { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false })!;
-        mklink.WaitForExit();
-        Assert.Equal(0, mklink.ExitCode);
+        _links.Add(link);
+        Directory.CreateSymbolicLink(link, target);
     }
 
     [Fact]
@@ -116,7 +113,7 @@ public sealed class RoomArtifactsTests : IDisposable
         var room = Room("lab");
         var target = Path.Combine(_dir, "elsewhere");
         Directory.CreateDirectory(target);
-        Junction(room + ".artifacts", target);
+        Link(room + ".artifacts", target);
 
         Assert.Contains("is a link", _artifacts.Ensure(room).Refusal);
     }
@@ -124,7 +121,7 @@ public sealed class RoomArtifactsTests : IDisposable
     [Fact]
     public void A_refused_path_is_refused()
     {
-        var rules = RoomPathRules.ForHub(dataDir: _dir, installDir: @"C:\hub\app", userProfile: @"C:\Users\hub-owner", getEnv: _ => null);
+        var rules = RoomPathRules.ForHub(dataDir: _dir, installDir: "/hub/app", userProfile: "/Users/hub-owner");
         var lease = new RoomArtifacts(_store, rules).Ensure(Path.Combine(_dir, "rooms", "lab"));
         Assert.Null(lease.Path);
         Assert.NotNull(lease.Refusal);
@@ -181,7 +178,7 @@ public sealed class RoomArtifactsTests : IDisposable
         var outside = Path.Combine(_dir, "outside");
         Directory.CreateDirectory(outside);
         File.WriteAllText(Path.Combine(outside, "secret.png"), "x");
-        Junction(Path.Combine(folder, "linked"), outside);
+        Link(Path.Combine(folder, "linked"), outside);
         Directory.CreateDirectory(Path.Combine(folder, "jobs", "7"));
         File.WriteAllText(Path.Combine(folder, "jobs", "7", "frame.png"), "x");
         Directory.CreateDirectory(Path.Combine(folder, "renders", "jobs"));
@@ -235,7 +232,7 @@ public sealed class RoomArtifactsTests : IDisposable
         var outside = Path.Combine(_dir, "outside");
         Directory.CreateDirectory(outside);
         File.WriteAllText(Path.Combine(outside, "x.png"), "x");
-        Junction(Path.Combine(folder, "linked"), outside);
+        Link(Path.Combine(folder, "linked"), outside);
         Directory.CreateDirectory(Path.Combine(folder, "real"));
         File.WriteAllText(Path.Combine(folder, "real", "y.png"), "y");
 
@@ -245,7 +242,7 @@ public sealed class RoomArtifactsTests : IDisposable
         Assert.False(RoomArtifacts.ReferenceExists(folder, "real"));
 
         var replaced = Path.Combine(_dir, "replaced-folder");
-        Junction(replaced, folder);
+        Link(replaced, folder);
         Assert.False(RoomArtifacts.ReferenceExists(replaced, "real/y.png"));   // the folder itself became a link
     }
 }

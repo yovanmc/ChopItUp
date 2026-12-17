@@ -9,28 +9,28 @@ Single-user local hub: shared chat rooms where Yovan, Claude (Claude Desktop) an
 - **No API keys, ever.** The app holds no Anthropic or OpenAI credential and makes no model calls itself. A plan that adds one is wrong.
 - **No automation of claude.ai / chatgpt.com** (browser driving, session cookies, reverse-engineered endpoints): banned by both consumer ToS.
 - **Loopback only.** The hub binds `127.0.0.1`. A tunnel or LAN bind needs a board row that says why.
-- **Never commit** `*.db*`, generated host tokens, `data\`, `.scratch\`, `.claude\`. Room content is private even though the repo is public.
+- **Never commit** `*.db*`, generated host tokens, `data/`, `.scratch/`, `.claude/`. Room content is private even though the repo is public.
 - **No agent writes the deployed hub's data directory**, including through `--import-skill` in any argument form (omitting `--data` defaults there). Its `tokens.json` is never read for a credential. Skills reach a deployed hub only through propose-and-approve.
 
 ## Git
-Never push to `main`. PRs land after `gh pr checks <PR#> --watch` passes, with `gh pr merge --squash --delete-branch`. Commits with substantive Codex-generated changes append `Co-authored-by: Codex <noreply@openai.com>` (`C:\Agent Projects\AGENTS.md`).
+Never push to `main`. PRs land after `gh pr checks <PR#> --watch` passes, with `gh pr merge --squash --delete-branch`. Commits with substantive Codex-generated changes append `Co-authored-by: Codex <noreply@openai.com>` (the shared agent rules).
 
 ## Commands
-```powershell
+macOS on Apple silicon. .NET 10 SDK at `~/.dotnet`, pwsh at `~/.dotnet/tools/pwsh`.
+```bash
 pwsh -File tools/Invoke-AffectedTests.ps1  # local affected gate; -PlanOnly / -Full
-dotnet run --project src/ChopItUp.Hub -- --data .data --print-config      # host configs into .data\host-configs\
+dotnet run --project src/ChopItUp.Hub -- --data .data --print-config      # host configs into .data/host-configs/
 dotnet run --project src/ChopItUp.Hub -- --data .data --rotate-token claude
-dotnet run --project src/ChopItUp.Desktop -- --data .data --hub src/ChopItUp.Hub/bin/Debug/net10.0/ChopItUp.Hub.exe  # desktop shell, dev
 ```
 `tools/*` is dev only, never referenced by `src/`.
 
 Affected checks are the default. Full fallback and reuse: `docs/affected-tests.md`.
 
-Test gate: `.github/workflows/ci.yml` · selector · ci · 4.4 min [V 2026-11-18 bcb7f212]
+Test gate: `.github/workflows/ci.yml` · selector · ci (macos-latest)
 
 ## Deploy
-Release = two single-file exes, `ChopItUp.Hub.exe` and `ChopItUp.Desktop.exe`, in `C:\Self Apps\ChopItUp\` with `wwwroot\` and `data\` beside them. Deploy with `tools\Deploy-ChopItUp.ps1`, never by hand. Verify with `tools\Invoke-M4SelfCheck.ps1 -PublishDir <staging> -TargetDir <target>`. Dev runs from the repo with data under a gitignored `.data\`. A change is done once deployed, not when merged.
-Live checks (real CLIs and models, scratch hub, real spend): `docs/verification.md`. UI proof: `.claude/skills/verify-chopitup/` (gitignored).
+Release = the hub published for `osx-arm64` with `wwwroot/` beside it, installed under `~/Agent Projects/ChopItUp/` with `data/` beside it, ad-hoc signed. The Mac shell and its deploy script are not built yet. Dev runs from the repo with data under a gitignored `.data/`. A change is done once deployed, not when merged.
+Live checks (real CLIs and models, scratch hub, real spend): `docs/verification.md`. Most were written on Windows and are not yet ported.
 
 ## Agent skills
 ### Issue tracker

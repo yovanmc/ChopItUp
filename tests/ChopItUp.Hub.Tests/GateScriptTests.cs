@@ -5,7 +5,7 @@ namespace ChopItUp.Hub.Tests;
 
 /// <summary>Regression tests for the roadmap-hub overlay's git-only gate scripts
 /// (<c>tools/skills/roadmap-hub/</c>). Every script is driven as an external <c>pwsh -NoProfile -File</c>
-/// process, the way <see cref="DeployScriptTests"/> drives <c>Deploy-ChopItUp.ps1</c>, against a real
+/// process against a real
 /// temporary git repository under <see cref="Path.GetTempPath"/> with its own local git identity.
 ///
 /// <c>board-gate</c> and <c>plan-claims</c> against a REAL plan are not exercised here: they need the

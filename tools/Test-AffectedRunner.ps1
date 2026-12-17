@@ -1,10 +1,10 @@
 # Exercise the runner at its process boundary. No build, test host or npm process.
 $ErrorActionPreference = 'Stop'
-$probeRoot = Join-Path $env:TEMP ('chop-runner-control-' + [guid]::NewGuid().ToString('N'))
+$probeRoot = Join-Path ([IO.Path]::GetTempPath()) ('chop-runner-control-' + [guid]::NewGuid().ToString('N'))
 $global:AffectedProbe = @{ Mode = 'Success'; Commands = @(); TestArguments = @() }
 function node {
     $global:LASTEXITCODE = 0
-    '{"mode":"affected","suites":["ChopItUp.Desktop.Tests"],"client":true,"noProductTests":false,"files":["synthetic"],"reasons":["runner control"]}'
+    '{"mode":"affected","suites":["ChopItUp.Core.Tests"],"client":true,"noProductTests":false,"files":["synthetic"],"reasons":["runner control"]}'
 }
 function dotnet {
     $a = @($args)
@@ -18,8 +18,8 @@ function dotnet {
     if ($global:AffectedProbe.Mode -eq 'FailedExit') { $global:LASTEXITCODE = 17; return }
     $directory = $a[[array]::IndexOf($a, '--results-directory') + 1]
     $null = New-Item -ItemType Directory -Force $directory
-    $passed = if ($global:AffectedProbe.Mode -eq 'EmptyResults') { 0 } else { 108 }
-    $total = if ($global:AffectedProbe.Mode -eq 'SkippedResults') { 109 } else { $passed }
+    $passed = if ($global:AffectedProbe.Mode -eq 'EmptyResults') { 0 } else { 400 }
+    $total = if ($global:AffectedProbe.Mode -eq 'SkippedResults') { 401 } else { $passed }
     "<TestRun><ResultSummary><Counters passed='$passed' failed='0' executed='$passed' total='$total'/></ResultSummary></TestRun>" |
         Set-Content -LiteralPath (Join-Path $directory 'result.trx')
 }
@@ -55,8 +55,8 @@ try {
         Write-Host "PASS: runner control RealDuration include=$includeRealDuration"
     }
 } finally {
-    # Only remove this control's freshly generated directory beneath TEMP.
-    if ((Split-Path -Parent ([IO.Path]::GetFullPath($probeRoot))) -ne [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')) { throw 'Unexpected control cleanup path' }
+    # Only remove this control's freshly generated directory beneath the temp folder.
+    if ((Split-Path -Parent ([IO.Path]::GetFullPath($probeRoot))) -ne [IO.Path]::GetTempPath().TrimEnd('/')) { throw 'Unexpected control cleanup path' }
     Remove-Item -LiteralPath $probeRoot -Recurse -Force -ErrorAction SilentlyContinue
     $global:AffectedProbe = $null
 }

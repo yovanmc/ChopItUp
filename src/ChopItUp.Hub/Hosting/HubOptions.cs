@@ -23,7 +23,7 @@ public enum HubCommand { Serve, RotateToken, PrintConfig, ImportSkill, SetClasse
 /// <c>--export-memory &lt;dir&gt;</c>, rooted the same way <c>--import-skill</c> is and
 /// <see cref="Path.TrimEndingDirectorySeparator(string)"/>-ed, because <see cref="Path.GetFullPath(string)"/>
 /// alone preserves a trailing separator, which would put the writer's staging directory inside the
-/// target. A drive root is refused outright. <paramref name="AcceptNewSource"/> is
+/// target. The root of the disk is refused outright. <paramref name="AcceptNewSource"/> is
 /// <c>--accept-new-source</c>, only valid alongside <c>--export-memory</c>: it proceeds past a
 /// target whose manifest names a different store root, which <c>--force</c> must never do.
 /// <paramref name="OwnerPeerCheck"/> is <c>--owner-peer-check off</c> (or
@@ -127,7 +127,7 @@ public sealed record HubOptions(string DataDir, int Port, HubCommand Command = H
                 // the writer's staging directory inside the target.
                 var rooted = Path.TrimEndingDirectorySeparator(Path.GetFullPath(args[++i]));
                 if (string.Equals(rooted, Path.GetPathRoot(rooted), StringComparison.OrdinalIgnoreCase))
-                    throw new ArgumentException($"--export-memory cannot target a drive root ('{rooted}').");
+                    throw new ArgumentException($"--export-memory cannot target the root of the disk ('{rooted}').");
                 command = HubCommand.ExportMemory;
                 exportMemoryPath = rooted;
             }

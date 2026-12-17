@@ -89,12 +89,12 @@ public sealed class RoomsApiTests : IAsyncLifetime
     {
         foreach (var (typed, fragment) in new[]
                  {
-                     (@"C:\", "drive root"),
+                     ("/", "root of the disk"),
                      (Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "user profile folder"),
                      (Path.Combine(_dir, "inside"), "the hub's data folder"),
-                     (@"C:\Self Apps\ChopItUp", @"C:\Self Apps"),
-                     (@"\\server\share\x", "Network and device paths"),
-                     ("relative", "absolute local path"),
+                     (Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Agent Projects", "ChopItUp"), "~/Agent Projects"),
+                     ("//server/share/x", "Network paths"),
+                     ("relative", "absolute path"),
                  })
         {
             var (status, body) = await Post("api/rooms", new { name = "Nope", directory = typed });

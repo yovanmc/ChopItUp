@@ -179,7 +179,7 @@ public class GitTrail
     /// <summary>True when git.exe was found (resolved once; a miss is remembered for this instance).</summary>
     public bool IsAvailable() => Resolve() is not null;
 
-    /// <summary>The repository root that contains <see cref="Root"/>, as a Windows path, or null when
+    /// <summary>The repository root that contains <see cref="Root"/>, as a native path, or null when
     /// <see cref="Root"/> is not inside any repository (or does not exist, or git is unavailable).</summary>
     public async Task<string?> TopLevelAsync(CancellationToken cancellation = default)
     {
@@ -528,7 +528,7 @@ public class GitTrail
         var paths = new List<string>();
         foreach (var line in r.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             if (line.StartsWith("worktree ", StringComparison.Ordinal))
-                paths.Add(Path.GetFullPath(line["worktree ".Length..].Replace('/', '\\')));
+                paths.Add(Path.GetFullPath(line["worktree ".Length..]));
         return paths;
     }
 

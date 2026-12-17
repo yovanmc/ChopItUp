@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Sockets;
-using System.Runtime.Versioning;
 using ChopItUp.Hub.Security;
 using ChopItUp.Hub.Spawning;
 using Microsoft.AspNetCore.Http;
@@ -15,29 +14,24 @@ namespace ChopItUp.Hub.Tests.Security;
 /// <see cref="SpawnJobsTests"/>), so short-circuiting to <see cref="OwnerPeerVerdict.Allowed"/> before
 /// the lookup changes no verdict the check would otherwise reach — it only removes a failure mode.
 ///
-/// Marked <see cref="SupportedOSPlatform"/>("windows") like <see cref="PeerProcessTests"/>: this
-/// exercises the real Windows peer-table lookup, not a fake.</summary>
-[SupportedOSPlatform("windows")]
+/// This exercises the real libproc peer lookup, not a fake.</summary>
 [Collection(ProcessStateCollection.Name)]
 public sealed class OwnerPeerCheckTests
 {
-    private static readonly string Cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
-
     private static System.Diagnostics.Process StartPing(int seconds = 40)
     {
-        var psi = new System.Diagnostics.ProcessStartInfo(Cmd)
+        var psi = new System.Diagnostics.ProcessStartInfo("/bin/sh")
         {
             UseShellExecute = false,
-            CreateNoWindow = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        foreach (var a in new[] { "/c", $"ping -n {seconds} 127.0.0.1 >nul" }) psi.ArgumentList.Add(a);
+        foreach (var a in new[] { "-c", $"sleep {seconds}; :" }) psi.ArgumentList.Add(a);
         return System.Diagnostics.Process.Start(psi)!;
     }
 
     private static ProcessSpec Spec(string label = "test") =>
-        new(Cmd, [], new Dictionary<string, string>(), Path.GetTempPath(), "", label);
+        new("/bin/sh", [], new Dictionary<string, string>(), Path.GetTempPath(), "", label);
 
     /// <summary>An <see cref="Endpoints"/>-shaped loopback pair that used to be a real established
     /// connection and no longer is — the same "cannot possibly resolve" seam

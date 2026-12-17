@@ -44,13 +44,10 @@ public sealed class RoomFilesApiTests : IAsyncLifetime
         File.WriteAllBytes(path, bytes);
     }
 
-    private void Junction(string link, string target)
+    private void Link(string link, string target)
     {
         _links.Add(link);
-        using var mklink = Process.Start(new ProcessStartInfo("cmd.exe", $"/d /c mklink /J \"{link}\" \"{target}\"")
-        { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false })!;
-        mklink.WaitForExit();
-        Assert.Equal(0, mklink.ExitCode);
+        Directory.CreateSymbolicLink(link, target);
     }
 
     private Task<HttpResponseMessage> Get(string reference, string room = "lab", Action<HttpRequestMessage>? configure = null)
@@ -135,41 +132,41 @@ public sealed class RoomFilesApiTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_junction_out_of_the_room_or_the_artifacts_folder_is_refused_403()
+    public async Task A_link_out_of_the_room_or_the_artifacts_folder_is_refused_403()
     {
         var outside = Path.Combine(Files, "outside");
         Write(Path.Combine(outside, "foreign.png"), Foreign);
-        Junction(Path.Combine(RoomDir, "escape"), outside);
+        Link(Path.Combine(RoomDir, "escape"), outside);
         Directory.CreateDirectory(ArtifactsDir);
-        Junction(Path.Combine(ArtifactsDir, "escape"), outside);
+        Link(Path.Combine(ArtifactsDir, "escape"), outside);
 
         await AssertRefused(await Get("escape/foreign.png"), HttpStatusCode.Forbidden);
         await AssertRefused(await Get("artifact:escape/foreign.png"), HttpStatusCode.Forbidden);
     }
 
     [Fact]
-    public async Task An_artifacts_folder_that_is_itself_a_junction_is_refused_403()
+    public async Task An_artifacts_folder_that_is_itself_a_link_is_refused_403()
     {
         var elsewhere = Path.Combine(Files, "pictures");
         Write(Path.Combine(elsewhere, "foreign.png"), Foreign);
-        Junction(ArtifactsDir, elsewhere);
+        Link(ArtifactsDir, elsewhere);
 
         await AssertRefused(await Get("artifact:foreign.png"), HttpStatusCode.Forbidden);
     }
 
     [Fact]
-    public async Task A_room_reached_through_a_junction_serves_unless_the_junction_leads_into_a_refused_folder()
+    public async Task A_room_reached_through_a_link_serves_unless_the_link_leads_into_a_refused_folder()
     {
         var real = Path.Combine(Files, "real");
         Write(Path.Combine(real, "a.png"), Png);
         var linked = Path.Combine(Files, "linked");
-        Junction(linked, real);
+        Link(linked, real);
         Store.CreateRoom("viaLink", "Via link", linked);
 
         var hubData = Path.Combine(_data, "room-in-data");
         Write(Path.Combine(hubData, "a.png"), Foreign);
         var intoData = Path.Combine(Files, "into-data");
-        Junction(intoData, hubData);
+        Link(intoData, hubData);
         Store.CreateRoom("intoData", "Into data", intoData);
 
         var served = await Get("a.png", room: "viaLink");
@@ -212,12 +209,12 @@ public sealed class RoomFilesApiTests : IAsyncLifetime
     [Fact]
     public async Task A_file_under_a_path_longer_than_the_first_final_path_buffer_is_served()
     {
-        var deep = Path.Combine(RoomDir, string.Join('\\', Enumerable.Repeat(new string('d', 60), 9)));
+        var deep = Path.Combine(RoomDir, string.Join('/', Enumerable.Repeat(new string('d', 60), 9)));
         var path = Path.Combine(deep, "a.png");
         Assert.True(path.Length > 600);
         Write(path, Png);
 
-        var relative = Path.GetRelativePath(RoomDir, path).Replace('\\', '/');
+        var relative = Path.GetRelativePath(RoomDir, path);
         var response = await Get(relative);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -243,30 +240,15 @@ public sealed class RoomFilesApiTests : IAsyncLifetime
     }
 
     [Fact]
-    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    public async Task A_png_under_another_programs_range_lock_answers_503_with_retry_after()
-    {
-        var path = Path.Combine(ArtifactsDir, "locked.png");
-        Write(path, Png);
-        using var held = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
-        held.Lock(0, Png.Length);
-
-        var response = await Get("artifact:locked.png");
-
-        await AssertRefused(response, HttpStatusCode.ServiceUnavailable);
-        Assert.NotNull(response.Headers.RetryAfter);
-    }
-
-    [Fact]
-    public async Task A_room_linked_into_a_data_folder_the_hub_reached_through_a_junction_is_refused_403()
+    public async Task A_room_linked_into_a_data_folder_the_hub_reached_through_a_link_is_refused_403()
     {
         var realData = Path.Combine(Files, "real-data");
         Directory.CreateDirectory(realData);
         var linkedData = Path.Combine(Files, "linked-data");
-        Junction(linkedData, realData);
+        Link(linkedData, realData);
         Write(Path.Combine(realData, "rooms-here", "a.png"), Foreign);
         var room = Path.Combine(Files, "into-real-data");
-        Junction(room, Path.Combine(realData, "rooms-here"));
+        Link(room, Path.Combine(realData, "rooms-here"));
 
         await using var host = await HubTestHost.StartAsync(linkedData, deleteOnDispose: false, roomsRoot: Path.Combine(Files, "rooms2"));
         host.Services.GetRequiredService<MessageStore>().CreateRoom("sneaky", "Sneaky", room);
@@ -282,19 +264,6 @@ public sealed class RoomFilesApiTests : IAsyncLifetime
         using (var big = File.Create(Path.Combine(ArtifactsDir, "big.png"))) big.SetLength(RoomFilesApi.MaxImageBytes + 1);
 
         await AssertRefused(await Get("artifact:big.png"), HttpStatusCode.RequestEntityTooLarge);
-    }
-
-    [Fact]
-    public async Task A_file_another_program_holds_unshared_answers_503_with_retry_after()
-    {
-        var path = Path.Combine(ArtifactsDir, "busy.png");
-        Write(path, Png);
-        using var held = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-
-        var response = await Get("artifact:busy.png");
-
-        await AssertRefused(response, HttpStatusCode.ServiceUnavailable);
-        Assert.NotNull(response.Headers.RetryAfter);
     }
 
     [Fact]
@@ -326,7 +295,7 @@ public sealed class RoomFilesApiTests : IAsyncLifetime
 
     private void WriteAt(string relative, byte[] bytes, int minutesAgo)
     {
-        var path = Path.Combine(ArtifactsDir, relative.Replace('/', '\\'));
+        var path = Path.Combine(ArtifactsDir, relative);
         Write(path, bytes);
         File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-minutesAgo));
     }
@@ -344,7 +313,7 @@ public sealed class RoomFilesApiTests : IAsyncLifetime
         File.SetLastWriteTimeUtc(Path.Combine(ArtifactsDir, "huge.png"), DateTime.UtcNow.AddMinutes(-2));
         var outside = Path.Combine(Files, "outside");
         Write(Path.Combine(outside, "foreign.png"), Foreign);
-        Junction(Path.Combine(ArtifactsDir, "escape"), outside);
+        Link(Path.Combine(ArtifactsDir, "escape"), outside);
 
         var (response, body) = await List();
 
@@ -363,37 +332,12 @@ public sealed class RoomFilesApiTests : IAsyncLifetime
         foreach (var reference in Refs(body)) Assert.Equal(HttpStatusCode.OK, (await Get(reference)).StatusCode);
     }
 
-    [Fact]
-    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    public async Task The_listing_keeps_a_reparse_file_that_is_not_a_link_and_skips_one_that_is()
-    {
-        // A cloud placeholder or deduplicated file carries a reparse tag without the name-surrogate
-        // bit, a link carries one with it. Third-party tags stand in, since no filter is needed to
-        // list them. Windows 11 hides a WOF-compressed file's tag, so compact.exe cannot make one.
-        WriteAt("placeholder.png", Png, 2);
-        WriteAt("surrogate.png", Png, 1);
-        ReparseFixture.Set(Path.Combine(ArtifactsDir, "placeholder.png"), 0x0000_0099);
-        ReparseFixture.Set(Path.Combine(ArtifactsDir, "surrogate.png"), 0x2000_0099);
-
-        var (_, body) = await List();
-
-        Assert.Equal(["artifact:placeholder.png"], Refs(body));
-    }
-
     /// <summary>Denies this user listing <paramref name="folder"/> until the returned scope ends.</summary>
-    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private static IDisposable DenyListing(string folder)
     {
-        var user = System.Security.Principal.WindowsIdentity.GetCurrent().Name;
-        static void Icacls(string arguments)
-        {
-            using var icacls = Process.Start(new ProcessStartInfo("icacls.exe", arguments)
-            { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false })!;
-            icacls.WaitForExit();
-            Assert.Equal(0, icacls.ExitCode);
-        }
-        Icacls($"\"{folder}\" /deny \"{user}:(RD)\"");
-        return new Undo(() => Icacls($"\"{folder}\" /remove:d \"{user}\""));
+        var mode = File.GetUnixFileMode(folder);
+        File.SetUnixFileMode(folder, UnixFileMode.None);
+        return new Undo(() => File.SetUnixFileMode(folder, mode));
     }
 
     private sealed class Undo(Action undo) : IDisposable
@@ -402,7 +346,6 @@ public sealed class RoomFilesApiTests : IAsyncLifetime
     }
 
     [Fact]
-    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     public async Task A_folder_the_walk_cannot_read_is_counted_and_its_siblings_still_listed()
     {
         WriteAt("a.png", Png, 1);
@@ -418,7 +361,6 @@ public sealed class RoomFilesApiTests : IAsyncLifetime
     }
 
     [Fact]
-    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     public async Task An_artifacts_folder_the_walk_cannot_read_answers_503_with_retry_after()
     {
         WriteAt("a.png", Png, 1);
@@ -487,7 +429,7 @@ public sealed class RoomFilesApiTests : IAsyncLifetime
     {
         var elsewhere = Path.Combine(Files, "pictures");
         Write(Path.Combine(elsewhere, "foreign.png"), Foreign);
-        Junction(ArtifactsDir, elsewhere);
+        Link(ArtifactsDir, elsewhere);
         var inData = Path.Combine(_data, "room-in-data");
         Write(Path.Combine(inData + ".artifacts", "a.png"), Foreign);
         Store.CreateRoom("inData", "In data", inData);

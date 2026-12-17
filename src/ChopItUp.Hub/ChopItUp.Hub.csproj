@@ -5,8 +5,9 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <ClientDir>$(MSBuildProjectDirectory)\client</ClientDir>
     <ClientOutDir>$(MSBuildProjectDirectory)\wwwroot</ClientOutDir>
-    <!-- The LibraryImport source generator needs this for the Job Object / peer-process Win32
-         interop. Hub only, never Directory.Build.props, which would flip Core and the test projects. -->
+    <!-- The LibraryImport source generator needs this for the libproc / libc interop (peer
+         process, spawn jobs, final paths). Hub only, never Directory.Build.props, which would flip
+         Core and the test projects. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
@@ -19,14 +20,14 @@
     <InternalsVisibleTo Include="ChopItUp.Hub.Tests" />
   </ItemGroup>
 
-  <!-- Release shape. Self-contained so C:\Self Apps\ChopItUp keeps working across SDK changes,
-       single-file so the folder holds an exe rather than a pile of DLLs, and
-       IncludeNativeLibrariesForSelfExtract so SQLite's e_sqlite3.dll travels inside the exe.
+  <!-- Release shape. Self-contained so the deployed hub keeps working across SDK changes,
+       single-file so the folder holds one executable rather than a pile of DLLs, and
+       IncludeNativeLibrariesForSelfExtract so SQLite's libe_sqlite3.dylib travels inside it.
 
        IncludeAllContentForSelfExtract is deliberately NOT set: it moves AppContext.BaseDirectory to
        the temp extraction directory, and both the data folder (HubOptions) and the web root
        (SpaFiles) are resolved from BaseDirectory, so setting it would silently relocate the
-       owner's database into a folder Windows may clean up.
+       owner's database into a folder macOS may clean up.
 
        PublishTrimmed is NOT set either: the MCP SDK, SignalR and System.Text.Json all resolve types
        reflectively, and a trimmed build fails at runtime in ways no build gate catches. -->
@@ -34,7 +35,7 @@
        project, ChopItUp.Core would keep the SDK's default portable symbols and
        ChopItUp.Core.pdb would land loose in the publish root. -->
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <RuntimeIdentifier>osx-arm64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
@@ -52,7 +53,7 @@
     Web client: the client is built into wwwroot and served by the hub, so a normal `dotnet build`
     produces a served UI and a publish produces one exe with no separate front-end step.
 
-    Node.js is treated as optional on purpose. CI runs on windows-latest with Node present, but a
+    Node.js is treated as optional on purpose. CI runs on macos-latest with Node present, but a
     machine without it must still build and test the hub: the probe below degrades to "no UI", which
     SpaFiles answers with a 404 and an explanatory line rather than a startup failure. That is why
     nothing here uses <Warning> or ContinueOnError — under -warnaserror either would turn a missing

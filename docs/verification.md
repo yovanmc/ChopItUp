@@ -1,10 +1,15 @@
-﻿# Live verification checks
+# Live verification checks
 
 `CLAUDE.md` keeps one pointer line to here, which keeps it under its 4 KB contract.
 
+**Mac status.** These scripts were written and last run on Windows, before the move to macOS. Most
+still assume Windows CLI shims (`claude.cmd`, `codex.exe`), `$env:TEMP` and `.exe` hub paths, and
+none has been run on the Mac yet. Port a script before trusting its PASS. The hub code they drive
+is Mac-native and covered by `tests/`.
+
 These spend real model calls against the owner's Claude/Codex subscriptions. They are run by hand,
-never CI, never automatic. Every script defaults to a fresh directory under
-`$env:TEMP`, never touches `C:\Self Apps`, `%USERPROFILE%\ChopItUp` or any real data directory, and
+never CI, never automatic. Every script defaults to a fresh scratch directory, never touches the
+deployed app under `~/Agent Projects/ChopItUp/` or any real data directory, and
 sweeps its own orphan processes in a `finally` block. Each prints PASS/FAIL per check and ends with
 `Results: n/m PASS`.
 
@@ -44,19 +49,10 @@ duration, one post, token numbers and a reported Sonnet model: `pwsh tools\Invok
 Plain-room web check (real Sonnet and real Codex, two calls, spends; scratch hub): each host searches
 in the plain general room and the hub posts one fenced note listing its calls; the Claude note marks a
 fetch of the hub's own loopback `/health` as denied: `pwsh tools\Invoke-PlainWebCheck.ps1 [-HubExe <exe>]`.
-Run notification check (no model calls: the shell and its scratch hub see only a fake `claude.cmd`;
-interactive desktop): a hidden shell shows one held and one parked notification for a fabricated run,
-and a UIA click on the notification opens the room. With Windows notifications off for the user, the
-click leg is reported as not run: `pwsh tools\Invoke-Row88ToastCheck.ps1 [-ShellExe <exe>] [-HubExe <exe>]`.
 Goal skill check (real Claude and Codex, about ten spawns, spends; scratch hub): one `/goal @opus hours: 2`
 run of a small fixture goal must plan, build with both builders, be critiqued by both judges and
 present with an inline image the room file route serves; the transcript, GOAL.md and the image land
 in `-EvidenceDir`: `pwsh tools\Invoke-Row86GoalCheck.ps1 [-HubExe <exe>] [-EvidenceDir <dir>]`.
-Goal pilot (real Claude and Codex, about fifteen spawns, spends; interactive desktop): one goal through
-the real shell and a scratch hub, with a GPU background job against `tools\fixtures\Start-FakeRenderService.ps1`.
-It must plan, build, critique with both judges and present two inline images within budget, the job
-must exit 0 with no overlapping render, and the shell must raise one presented notification:
-`pwsh tools\Invoke-Row89Pilot.ps1 [-ShellExe <exe>] [-HubExe <exe>] [-EvidenceDir <dir>]`.
 Web research check (real Sonnet, one call, spends): a directory room spawn searches, fetches
 example.com and is denied a fetch of the hub's loopback address, and the agent commit lists all three:
 `pwsh tools\Invoke-Row83WebCheck.ps1`.
@@ -121,7 +117,7 @@ rotated after the start waits for the next one.
 
 Live check: `pwsh tools\Invoke-Row29PeerCheck.ps1`. It starts a scratch hub on its own data directory
 under `$env:TEMP`, binds a room to a scratch directory, and plants that scratch hub's `owner-remote`
-token in the room directory the way a spawn would find one. It never touches `C:\Self Apps\ChopItUp\`
+token in the room directory the way a spawn would find one. It never touches `~/Agent Projects/ChopItUp/`
 and never reads or mints a real token.
 
 An early version of this check asked a real Sonnet spawn to compose the HTTP call that presents the
@@ -152,11 +148,11 @@ owner's only: they post as the owner from your own shell over `127.0.0.1` and ov
 what proves the refusal has not locked you out of your own hub on either loopback family, and they SKIP
 with a reason naming the owner when `-OwnerToken` is omitted rather than run with no credential.
 
-What neither check can cover: a process that leaves its job through the shell over COM, the Task
-Scheduler or WMI is outside the job and can still use a stolen credential, as is anything created in
-the first instants of a `cmd.exe` shim's life (measured: a shim's `conhost.exe` was
-outside the job on 10 of 15 runs, while the worker process the command line names was inside on 15 of
-15), and the room transcript plus the git trail are the control for those.
+What neither check can cover: a process that asks launchd, `open` or another app to start it
+becomes that program's child rather than the spawn's and is outside the job, and so is a descendant
+that both loses its parent and starts a session of its own between two of the hub's 200 ms samples.
+Either can still use a stolen credential, and the room transcript plus the git trail are the control
+for those.
 
 ## Running /roadmap in a room
 
@@ -164,8 +160,8 @@ The room skill is built on the owner's machine, because its shared delivery text
 repo. With the hub stopped, from a checkout:
 
 ```powershell
-& .\tools\Build-RoomSkill.ps1 -Out "$env:TEMP\chopitup-room-skill\roadmap"
-& '<install dir>\ChopItUp.Hub.exe' --import-skill "$env:TEMP\chopitup-room-skill\roadmap" --overlay .\tools\skills\roadmap-hub --force
+& ./tools/Build-RoomSkill.ps1 -Out "$([IO.Path]::GetTempPath())chopitup-room-skill/roadmap"
+& '<install dir>/ChopItUp.Hub' --import-skill "$([IO.Path]::GetTempPath())chopitup-room-skill/roadmap" --overlay ./tools/skills/roadmap-hub --force
 ```
 
 The build prints the character counts, and `GET /api/skills` should then list `roadmap` with its
@@ -271,22 +267,21 @@ databases and a fake process boundary, exercises both transcript limits independ
 and records a TRX evidence set. It makes no model calls and reads no deployed room data.
 
 `ChopDb.EnsureDatabase` **throws** when the database's `user_version` is greater than the build's
-`LatestSchemaVersion`, so the moment the live `data\chopitup.db` is migrated to a new version the
+`LatestSchemaVersion`, so the moment the live `data/chopitup.db` is migrated to a new version the
 previously deployed executable refuses to start. A newer database and an older executable cannot
 coexist. That makes the deploy order load-bearing and makes the
 database half of the rollback mandatory rather than optional.
 
 **Deploy order**
 
+The Mac deploy script arrives with the Mac app and is not written yet. Until then the order is the
+contract it must keep:
+
 1. Stop the live hub. It holds `HubLock`, and a migration running underneath a live older process is the
-   case nobody wants to debug. Stop it by the PID whose image path is inside the install directory —
-   `Deploy-ChopItUp.ps1` refuses to run while one exists and names it.
-2. `pwsh tools\Deploy-ChopItUp.ps1`. It publishes into staging, sanity-checks the staged output,
-   copies the current install aside to a sibling backup directory, and replaces the executables last.
-   It never touches `data\`. Writes under `C:\Self Apps\` raise one approval prompt each; those are
-   gates, not failures.
-3. Verify the staged output with `tools\Invoke-M4SelfCheck.ps1 -PublishDir <staging> -TargetDir <target>`.
-4. Start the hub and confirm `/health` reports the new schema version. The migration happens on that
+   case nobody wants to debug. Stop it by the PID whose image path is inside the install directory.
+2. Publish into staging, sanity-check the staged output, copy the current install aside to a sibling
+   backup directory, and replace the executables last. Never touch `data/`.
+3. Start the hub and confirm `/health` reports the new schema version. The migration happens on that
    first start, and `ChopDb` writes a pre-migration backup of the database and logs its path.
 
 **Rollback**
@@ -297,17 +292,14 @@ The binary and database versions must be restored together. Agents must not writ
 directory, so database restoration is an operator action. Prefer a forward repair when possible.
 
 1. Stop the hub.
-2. Restore the pre-migration backup `ChopDb` wrote over `data\chopitup.db`. `BackupBeforeMigration`
+2. Restore the pre-migration backup `ChopDb` wrote over `data/chopitup.db`. `BackupBeforeMigration`
    names it `<database path>.v<version it is leaving>.<yyyyMMddTHHmmssZ>.bak`, beside the database, so
    the file to restore is the newest `chopitup.db.v<N-1>.*.bak` in that folder, where N is the schema
    version the new build reports on `/health` (for a v15 build that is `chopitup.db.v14.*.bak`; an
    older `.v13.` file is a previous deploy's backup and restoring it loses everything since). This step
    is not optional: the old executable cannot open a database at the new schema version.
-3. Redeploy the previous executable from the backup-aside directory that `Deploy-ChopItUp.ps1` left
-   beside the install: `pwsh tools\Deploy-ChopItUp.ps1 -RestoreFrom <that directory>`, which runs the
-   same guarded pipeline in reverse rather than a hand-copy. The directory for the most recent deploy is
-   the `backup_dir` in the `DEPLOY_RESULT` line that deploy printed; do not rely on a date remembered
-   from an earlier deploy.
+3. Redeploy the previous executable from the backup-aside directory the deploy left beside the
+   install, through the deploy script rather than a hand-copy.
 4. Start the hub and confirm `/health` reports the old schema version.
 
 ## Exporting memory to a Claude Code directory
@@ -317,7 +309,7 @@ reads, then stages the whole export in a sibling directory and swaps it into `<d
 never written to in place. Like `--rotate-token`, it refuses (exit 5) while `HubLock` is held: stop the
 hub first, because an approval landing mid-export would read a state that never existed.
 
-    ChopItUp.Hub.exe --data <data dir> --export-memory <export dir>
+    ChopItUp.Hub --data <data dir> --export-memory <export dir>
 
 Synthetic-corpus dry run (no model calls, scratch hub, drives the real exe over a fabricated 12-topic
 corpus): `pwsh tools\Invoke-M24DryRun.ps1`. Self-check (source-shape + doc rows, then the dry run
