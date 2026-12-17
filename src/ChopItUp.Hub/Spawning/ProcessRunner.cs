@@ -27,8 +27,8 @@ public interface IProcessRunner
 }
 
 /// <summary>Runs a child with stdin/stdout/stderr redirected, kills the whole tree on timeout or
-/// cancellation (the Codex shim is <c>cmd.exe</c> with the real exe underneath: killing only the
-/// parent would leave the model running and posting), and drains both output pipes before
+/// cancellation (a CLI is often a launcher script with the real process underneath: killing only
+/// the parent would leave the model running and posting), and drains both output pipes before
 /// returning (a process can exit with its last line still in the pipe).</summary>
 public sealed class ProcessRunner(SpawnJobs jobs) : IProcessRunner
 {
@@ -64,6 +64,7 @@ public sealed class ProcessRunner(SpawnJobs jobs) : IProcessRunner
             foreach (var key in psi.Environment.Keys.Where(Removed).ToArray()) psi.Environment.Remove(key);
         }
         foreach (var (k, v) in spec.Environment) psi.Environment[k] = v;
+        SpawnJobs.Stamp(psi);   // last, so neither the prefix removal nor the overlay can drop it
 
         var clock = Stopwatch.StartNew();
         using var process = new Process { StartInfo = psi };

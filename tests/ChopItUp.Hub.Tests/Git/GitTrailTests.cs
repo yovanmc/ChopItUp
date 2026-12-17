@@ -297,10 +297,10 @@ public sealed class GitTrailTests : IDisposable
     public void M9_A9_room_trails_hand_out_one_trail_per_normalised_directory()
     {
         var trails = new RoomTrails(dir => new GitTrail(dir));
-        var a = trails.For(@"C:\Rooms\lab\");
-        var b = trails.For(@"c:\rooms\LAB");
+        var a = trails.For("/Rooms/lab/");
+        var b = trails.For("/rooms/LAB");
         Assert.Same(a, b);
-        Assert.NotSame(a, trails.For(@"C:\Rooms\other"));
+        Assert.NotSame(a, trails.For("/Rooms/other"));
     }
 
     // --- The identity rule, trailers, the merge union ----------------------------------------------

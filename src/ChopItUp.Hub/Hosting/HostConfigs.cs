@@ -15,7 +15,7 @@ namespace ChopItUp.Hub.Hosting;
 /// and the IDE extension, and accepts an http://127.0.0.1 URL directly.
 ///
 /// Everything lands under the gitignored data directory. A filled-in copy is never written anywhere
-/// else, and <b>never</b> into <c>%APPDATA%\Claude\claude_desktop_config.json</c>
+/// else, and <b>never</b> into <c>~/Library/Application Support/Claude/claude_desktop_config.json</c>
 /// or <c>~/.codex/config.toml</c>: those are the owner's files and the owner pastes into them.</summary>
 public static class HostConfigs
 {
@@ -83,6 +83,7 @@ public static class HostConfigs
         var folder = Path.Combine(dataDir, FolderName);
         Directory.CreateDirectory(folder);
         var url = $"http://127.0.0.1:{port}/mcp";
+        var npx = NpxCommand();
         // One file per app-backed row: a model row with no model of its own is a window some
         // program opens on the room (Claude Desktop / Claude Code, the Codex app). Spawn rows
         // (model set) get no file; the hub itself is their client. At most one app-backed
@@ -91,8 +92,8 @@ public static class HostConfigs
         {
             switch (row.Host)
             {
-                case "claude": File.WriteAllText(Path.Combine(folder, "claude-desktop.json"), ClaudeDesktop(url, tokens[row.Id])); break;
-                case "codex":  File.WriteAllText(Path.Combine(folder, "codex-config.toml"), Codex(url, tokens[row.Id])); break;
+                case "claude": File.WriteAllText(Path.Combine(folder, "claude-desktop.json"), ClaudeDesktop(url, tokens[row.Id], npx)); break;
+                case "codex":  File.WriteAllText(Path.Combine(folder, "codex-config.toml"), Codex(url, tokens[row.Id], npx)); break;
                 default: throw new InvalidOperationException($"Participant '{row.Id}' has host '{row.Host}', which has no config template.");
             }
         }
@@ -141,29 +142,43 @@ public static class HostConfigs
         return sb.ToString();
     }
 
+    /// <summary>npx by the absolute path found now, or a bare <c>npx</c> when this machine has
+    /// none. Claude Desktop spawns a stdio server directly, and an app opened from the Dock or
+    /// Finder inherits launchd's PATH (<c>/usr/bin:/bin:/usr/sbin:/sbin</c>), which holds no
+    /// Homebrew or nvm folder, so a bare <c>npx</c> finds nothing and the bridge dies silently.</summary>
+    private static string NpxCommand()
+    {
+        try { return CliResolver.Resolve("npx").FileName; }
+        catch (FileNotFoundException) { return "npx"; }
+    }
+
+    /// <summary>The PATH the bridge runs with. npx is a <c>#!/usr/bin/env node</c> script, so the
+    /// folder npx was found in (where Homebrew and nvm also keep node) goes first.</summary>
+    private static string BridgePath(string npx) =>
+        (Path.IsPathRooted(npx) ? Path.GetDirectoryName(npx) + ":" : "") + "/usr/bin:/bin:/usr/sbin:/sbin";
+
     /// <summary>Claude Desktop cannot reach http://localhost as a remote connector, so it spawns
     /// mcp-remote as a local stdio server that proxies to the hub. The header value lives in env
-    /// rather than inline: an arg containing a space is mangled on Windows (mcp-remote README).
-    /// The command is <c>cmd /c npx</c>, not <c>npx</c>: Windows ships no <c>npx.exe</c> (only
-    /// <c>npx</c>, <c>npx.cmd</c> and <c>npx.ps1</c>) and the host spawns a stdio server with a
-    /// direct process create rather than through a shell, so a bare <c>npx</c> resolves to nothing
-    /// and the bridge dies before mcp-remote loads - silently, with no /mcp traffic to show for
-    /// it. Windows is this app's only target, so the shell form is the default.</summary>
-    private static string ClaudeDesktop(string url, string token) => JsonSerializer.Serialize(new
+    /// rather than inline, so no argument carries a space. See <see cref="NpxCommand"/> for why
+    /// the command is an absolute path with a PATH beside it.</summary>
+    private static string ClaudeDesktop(string url, string token, string npx) => JsonSerializer.Serialize(new
     {
         mcpServers = new Dictionary<string, object>
         {
             ["chopitup"] = new
             {
-                command = "cmd",
+                command = npx,
                 args = new[]
                 {
-                    "/c", "npx",
                     "-y", $"mcp-remote@{McpRemoteVersion}", url,
                     "--allow-http", "--transport", "http-only",
                     "--header", "Authorization:${CHOPITUP_TOKEN}",
                 },
-                env = new Dictionary<string, string> { ["CHOPITUP_TOKEN"] = "Bearer " + token },
+                env = new Dictionary<string, string>
+                {
+                    ["CHOPITUP_TOKEN"] = "Bearer " + token,
+                    ["PATH"] = BridgePath(npx),
+                },
             },
         },
     }, new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine;
@@ -171,8 +186,8 @@ public static class HostConfigs
     // $$""" (two dollars) so a single brace is literal TOML/shell text and {{expr}} is the
     // interpolation. The emitted file must carry single braces: `{ Authorization = ... }` is TOML
     // inline-table syntax and `${CHOPITUP_TOKEN}` is mcp-remote's env-substitution form.
-    private static string Codex(string url, string token) => $$"""
-        # Paste into %USERPROFILE%\.codex\config.toml (the ChatGPT desktop Codex surface, the Codex
+    private static string Codex(string url, string token, string npx) => $$"""
+        # Paste into ~/.codex/config.toml (the ChatGPT desktop Codex surface, the Codex
         # CLI and the IDE extension all read this one file). Restart Codex afterwards.
         [mcp_servers.chopitup]
         url = "{{url}}"
@@ -188,11 +203,12 @@ public static class HostConfigs
         # Fallback (grill note R2) if Codex refuses a plain-http URL: run the same mcp-remote bridge
         # Claude Desktop uses, as a stdio server, and delete the url/http_headers block above.
         # [mcp_servers.chopitup]
-        # command = "cmd"
-        # args = ["/c", "npx", "-y", "mcp-remote@{{McpRemoteVersion}}", "{{url}}", "--allow-http", "--transport", "http-only", "--header", "Authorization:${CHOPITUP_TOKEN}"]
-        # cmd /c, not a bare npx: Windows has no npx.exe. See README.md in this folder.
+        # command = "{{npx}}"
+        # args = ["-y", "mcp-remote@{{McpRemoteVersion}}", "{{url}}", "--allow-http", "--transport", "http-only", "--header", "Authorization:${CHOPITUP_TOKEN}"]
+        # npx by its full path, with a PATH that finds node. See README.md in this folder.
         # [mcp_servers.chopitup.env]
         # CHOPITUP_TOKEN = "Bearer {{token}}"
+        # PATH = "{{BridgePath(npx)}}"
 
         """;
 
@@ -215,23 +231,25 @@ public static class HostConfigs
 
         | File | Where it goes |
         |------|---------------|
-        | `claude-desktop.json` | Merge the `mcpServers` entry into `%APPDATA%\Claude\claude_desktop_config.json`, then fully quit and reopen Claude Desktop. |
-        | `codex-config.toml` | Append to `%USERPROFILE%\.codex\config.toml`, then restart Codex. |
+        | `claude-desktop.json` | Merge the `mcpServers` entry into `~/Library/Application Support/Claude/claude_desktop_config.json`, then quit Claude Desktop (Cmd-Q) and reopen it. |
+        | `codex-config.toml` | Append to `~/.codex/config.toml`, then restart Codex. |
         | `claude-code-owner-remote.json` | Merge the `mcpServers` entry into the MCP settings of the Claude Code session you drive the hub from — a `.mcp.json` in that session's directory, or the user-level MCP settings. Restart the session. |
 
         {RosterTable(roster)}
 
         Claude Desktop goes through the `mcp-remote` bridge because its remote connectors are dialled
-        from Anthropic's cloud and cannot reach a loopback address; that needs Node on PATH (`npx`).
-        The entry runs `cmd /c npx`, not `npx`, and that is load-bearing: Windows ships no
-        `npx.exe` - only `npx`, `npx.cmd` and `npx.ps1` - and the host spawns a stdio server with a
-        direct process create rather than through a shell, so a bare `"command": "npx"` finds
-        nothing to execute and the bridge dies before mcp-remote loads. It fails silently: the
-        server simply never appears and the hub logs no `/mcp` traffic at all. `npx` also resolves
-        against the npm registry on every launch, so if you would rather this app not depend on the
-        network to start: `npm i -g mcp-remote@{McpRemoteVersion}` once, then replace `"npx", "-y",
-        "mcp-remote@{McpRemoteVersion}"` with just `"mcp-remote"`. Keep the `cmd /c` in front - the
-        global install is a `.cmd` shim with the same missing `.exe`.
+        from Anthropic's cloud and cannot reach a loopback address; that needs Node (`npx`). The
+        entry names `npx` by the full path found when this file was generated, and sets a `PATH`
+        that starts with npx's folder. Both are load-bearing. An app opened from the Dock or Finder
+        inherits launchd's PATH (`/usr/bin:/bin:/usr/sbin:/sbin`), which holds no Homebrew or nvm
+        folder, and the host spawns a stdio server directly rather than through your shell. A bare
+        `"command": "npx"` then finds nothing, and since npx is a `#!/usr/bin/env node` script, node
+        has to be on that PATH too. It fails silently: the server never appears and the hub logs no
+        `/mcp` traffic at all. If you move or upgrade Node, run `--print-config` again. `npx` also
+        resolves against the npm registry on every launch, so if you would rather this app not
+        depend on the network to start: `npm i -g mcp-remote@{McpRemoteVersion}` once, then set
+        `"command"` to that install's full path and drop the `"-y", "mcp-remote@{McpRemoteVersion}"`
+        arguments.
 
         Claude Code still joins as `claude` when the owner wants one Claude identity across both
         hosts (the 2026-09-04 ruling, unchanged): paste the `claude-desktop.json` entry above into
@@ -270,11 +288,13 @@ public static class HostConfigs
 
         ## An owner credential from inside a spawn
 
-        Every process the hub starts goes into a Windows job of its own: a model spawn, a gate
-        script, a git command the trail runs. The hub can also tell which process is on the other end
-        of a loopback connection. Put those two together and it refuses an `owner` or `owner-remote`
-        token that arrives from inside one of those jobs. The answer is 403, on `/api` and on `/mcp`
-        alike, with the body text `owner credential refused: presented from inside a spawn`, and
+        Every process the hub starts is tracked as a job of its own: a model spawn, a gate script, a
+        git command the trail runs. Each one starts as the leader of a new session, and the hub
+        follows its descendants by parent, by session and by a sampler that records members every
+        200 ms. The hub can also tell which process holds the other end of a loopback connection.
+        Put those two together and it refuses an `owner` or `owner-remote` token that arrives from
+        inside one of those jobs. The answer is 403, on `/api` and on `/mcp` alike, with the body
+        text `owner credential refused: presented from inside a spawn`, and
         nothing is written. The post that credential was making does not exist afterwards.
 
         You see it in two places. The room the spawn is running for gets one `hub` note reading
@@ -296,22 +316,19 @@ public static class HostConfigs
         any local process, a spawn included. The switch is there so a lookup that fails on your own
         machine costs you a restart rather than every write you wanted to make. Turn it back on.
 
-        The limit, plainly. The job holds the process that carries the credential and can make the
-        request, and it holds everything that process starts afterwards. It does not hold something
-        created in the first instants of a shim's life: when the hub starts `cmd.exe` to run a shim,
-        that shim's own `conhost.exe` reported outside the job on 10 of 15 runs measured 2026-09-10,
-        because it is created before the hub can finish assigning the shim. The worker process the
-        command line actually names was inside on 15 of 15, and that is the process a stolen
-        credential has to travel through to reach the hub. A process can also leave the job on
-        purpose: ask the shell over COM, the Task Scheduler or WMI to start it and it becomes their
-        child rather than the spawn's, and this check has nothing to say about it. For that case the
-        control is the one you already had, the room transcript and the git trail showing what ran
-        and what it asked for.
+        The limit, plainly. A job holds the process that carries the credential and everything it
+        starts, as long as each one stays a descendant or stays in a session the job owns. A
+        descendant that both leaves the tree (its parent exits) and starts a session of its own
+        between two samples is no longer recognised. A process can also leave on purpose: ask
+        launchd, `open` or another app to start it and it becomes their child rather than the
+        spawn's, and this check has nothing to say about it. For that case the control is the one
+        you already had, the room transcript and the git trail showing what ran and what it asked
+        for.
 
         The front door changed with it. The `Host` header of every request is checked before anything
         else, and now by parsing the address rather than by matching a list of spellings, so
         `localhost`, `127.0.0.1`, `[::1]` and the fully expanded
-        `[0000:0000:0000:0000:0000:0000:0000:0001]` that Windows PowerShell 5.1 sends all count as
+        `[0000:0000:0000:0000:0000:0000:0000:0001]` that some clients send all count as
         loopback, and anything that is not loopback is still refused with 400. One case got stricter:
         a request carrying no `Host` header at all is now refused, where the filter this replaced let
         it through.

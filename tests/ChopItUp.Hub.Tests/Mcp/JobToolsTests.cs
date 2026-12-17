@@ -20,7 +20,7 @@ namespace ChopItUp.Hub.Tests.Mcp;
 
 /// <summary>Background jobs end to end: the job tools called through a real MCP client from inside a
 /// fake spawn (the <c>RunToolsTests</c> pattern, which is what makes the caller in flight), and real
-/// pwsh jobs in real job objects. Serialized with the other process tests because a job's peer
+/// pwsh jobs in real hub jobs. Serialized with the other process tests because a job's peer
 /// lookups read the machine's TCP table.</summary>
 [Collection(ProcessStateCollection.Name)]
 public sealed class JobToolsTests
@@ -211,7 +211,8 @@ public sealed class JobToolsTests
     }
 
     /// <summary>cancel_job runs the cancel command, kills the process and posts how the job ended.
-    /// While the job runs its scripts are held read-only, so nothing can swap the code it runs.</summary>
+    /// A spawn that rewrites the folder's scripts while the job runs changes nothing: the hub runs its
+    /// own copy of the text it recorded, so the marker the real cancel command writes still lands.</summary>
     [Fact]
     public async Task Cancel_runs_the_cancel_command_kills_the_job_and_posts_a_note()
     {
@@ -223,8 +224,8 @@ public sealed class JobToolsTests
         {
             var running = Jobs(host).Get(Job.IdFrom(reply.GetProperty("id").GetString()!)!.Value)!;
             pid = await PidOf(running);
-            Assert.ThrowsAny<IOException>(() => File.WriteAllText(Path.Combine(running.Folder, JobRunner.ScriptFile), "'swapped'"));
-            Assert.ThrowsAny<IOException>(() => File.WriteAllText(Path.Combine(running.Folder, "cancel.ps1"), "'swapped'"));
+            File.WriteAllText(Path.Combine(running.Folder, JobRunner.ScriptFile), "'swapped'");
+            File.WriteAllText(Path.Combine(running.Folder, "cancel.ps1"), "'swapped'");
             cancelled = HubTestHost.Json(await Call(host, "sonnet", "cancel_job", new() { ["room_id"] = room, ["id"] = reply.GetProperty("id").GetString() }));
         });
         await Post(host, room, "/build-thing @sonnet begin");
@@ -325,7 +326,7 @@ public sealed class JobToolsTests
     [Fact]
     public async Task A_process_the_hub_cannot_confine_is_killed()
     {
-        using var process = new Process { StartInfo = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/c ping -n 30 127.0.0.1 >nul") { UseShellExecute = false, CreateNoWindow = true } };
+        using var process = new Process { StartInfo = new ProcessStartInfo("/bin/sh") { UseShellExecute = false, ArgumentList = { "-c", "sleep 30; :" } } };
 
         Assert.Throws<InvalidOperationException>(() => JobRunner.StartConfined(process, _ => throw new InvalidOperationException("not inside the job")));
         Assert.True(await Task.Run(() => process.WaitForExit(10_000)));

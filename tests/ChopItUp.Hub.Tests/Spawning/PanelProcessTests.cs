@@ -10,8 +10,8 @@ public sealed class PanelProcessTests
     [InlineData(true)]
     public async Task Output_overflow_is_bounded_and_is_not_a_timeout(bool stderr)
     {
-        var spec = new ProcessSpec(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
-            ["/d", "/c", "for /L %i in (1,1,10000) do @echo 1234567890" + (stderr ? " 1>&2" : "")],
+        var spec = new ProcessSpec("/bin/sh",
+            ["-c", "i=0; while [ $i -lt 10000 ]; do echo 1234567890" + (stderr ? " 1>&2" : "") + "; i=$((i+1)); done"],
             new Dictionary<string,string>(), Path.GetTempPath(), "", "panel-cap", OutputLimitBytes: 128);
         var result = await new ProcessRunner().RunAsync(spec, TimeSpan.FromSeconds(30), CancellationToken.None);
         Assert.True(result.OutputLimitExceeded);
@@ -30,8 +30,8 @@ public sealed class PanelProcessTests
         Environment.SetEnvironmentVariable(control, "control-synthetic");
         try
         {
-            var spec = new ProcessSpec(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
-                ["/d", "/c", "set CHOPITUP_M49_TEST_SENTINEL & set M49_TEST_CONTROL"],
+            var spec = new ProcessSpec("/bin/sh",
+                ["-c", "echo \"$CHOPITUP_M49_TEST_SENTINEL\"; echo \"$M49_TEST_CONTROL\""],
                 new Dictionary<string,string>(), Path.GetTempPath(), "", "panel-env", RemoveEnvironmentPrefixes: ["CHOPITUP"]);
             var result = await new ProcessRunner().RunAsync(spec, TimeSpan.FromSeconds(30), CancellationToken.None);
             Assert.DoesNotContain("secret-synthetic-sentinel", result.StandardOutput);

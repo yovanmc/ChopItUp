@@ -31,7 +31,7 @@ test('the selection narrative doc is narrative; the selector files themselves st
     assert.equal(choose([path]).mode, 'full', path);
   }
 });
-test('a client-subtree edit selects the client, its registered readers and the Hub build, not Hub or Desktop tests', () => {
+test('a client-subtree edit selects the client, its registered readers and the Hub build, not Hub tests', () => {
   const readerSuites = [...new Set(config.contractReaders.map(r => r.suite))].sort();
   for (const path of ['src/ChopItUp.Hub/client/src/styles.css', 'src/ChopItUp.Hub/client/src/Thread.test.tsx']) {
     const result = choose([path]);
@@ -83,9 +83,8 @@ test('Core changes select all transitive consumers and UI contracts', () => {
 });
 test('leaf changes omit unrelated expensive suites and retain cross-source contracts', () => {
   if (config.kind === 'chopitup') {
-    assert.deepEqual(choose(['src/ChopItUp.Desktop/MainWindow.xaml']).suites, ['ChopItUp.Desktop.Tests']);
     const hub = choose(['src/ChopItUp.Hub/Program.cs']);
-    assert.deepEqual(hub.suites, ['ChopItUp.Desktop.Tests', 'ChopItUp.Hub.Tests']);
+    assert.deepEqual(hub.suites, ['ChopItUp.Hub.Tests']);
     assert.equal(hub.client, true);
   } else {
     const shell = choose(['src/Curio.Shell/MainWindow.xaml']);

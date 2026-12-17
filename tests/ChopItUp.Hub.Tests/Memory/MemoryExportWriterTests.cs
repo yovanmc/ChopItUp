@@ -260,46 +260,6 @@ public sealed class MemoryExportWriterTests : IDisposable
 
     // ---- 9. a FileShare.Read handle held on a file inside the target makes the swap fail ------
 
-    [Fact]
-    public void T3_a_held_file_handle_inside_the_target_makes_the_swap_fail_and_the_target_and_stage_stay_intact()
-    {
-        var store = NewStore(NewDir("t9-store"));
-        store.Append("user", "A", "Body A.", "prov");
-        var targetDir = NewDir("t9-target", create: false);
-
-        var first = Run(store, targetDir, false, false, out _, out _);
-        Assert.Equal(0, first.ExitCode);
-
-        var exportedFile = Directory.EnumerateFiles(targetDir, "*.md")
-            .First(f => !f.EndsWith("MEMORY.md", StringComparison.OrdinalIgnoreCase));
-        var before = File.ReadAllText(exportedFile);
-
-        using var handle = new FileStream(exportedFile, FileMode.Open, FileAccess.Read, FileShare.Read);
-        // Holding FileShare.Read (not None) still blocks Directory.Move on Windows, because a rename
-        // requires no open handles at all, even read-sharing ones.
-        var result = Run(store, targetDir, false, false, out _, out var err);
-
-        Assert.NotEqual(0, result.ExitCode);
-        Assert.True(Directory.Exists(targetDir));
-        Assert.Equal(before, File.ReadAllText(exportedFile));   // target byte-identical to before the attempt
-        Assert.NotEmpty(err);
-
-        // The target must never hold files its manifest does not describe after a failed attempt.
-        // The writer never got as far as exposing the stage to the target on this path (it deletes
-        // the stage instead; see the comment at the failure site in MemoryExportWriter.Run), so the
-        // target's original manifest, from the first successful export, must still verify Clean:
-        // not Drifted, not Unreadable, not Foreign.
-        var manifestAfterFailure = ExportManifest.TryRead(targetDir);
-        var verdictAfterFailure = ExportManifest.Verify(manifestAfterFailure, targetDir, store);
-        Assert.Equal(TargetState.Clean, verdictAfterFailure.State);
-
-        // No staging directory survives beside the target on this path either - it held only
-        // reproducible bytes never exposed to the target, and was deleted rather than left behind.
-        var parent = Path.GetDirectoryName(targetDir)!;
-        var staleStages = Directory.EnumerateDirectories(parent, Path.GetFileName(targetDir) + ".chopitup-export-tmp-*");
-        Assert.Empty(staleStages);
-    }
-
     // ---- 10. the target is mutated between step 2 and step 5, run aborts ---------------------
 
     [Fact]

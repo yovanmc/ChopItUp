@@ -100,15 +100,12 @@ public sealed class SkillTools(SkillProposalStore proposals, SkillStore skills, 
             throw new McpException($"Room '{roomId}' has no bound directory; propose_skill needs one to confine the source to.");
         var t = (typed ?? "").Trim();
         if (t.Length == 0) throw new McpException("source_dir is empty.");
-        if (t.StartsWith(@"\\", StringComparison.Ordinal) || t.StartsWith("//", StringComparison.Ordinal))
-            throw new McpException(@"Network and device paths (\\server\share, \\?\...) cannot be a skill source.");
-        if (t.Length < 3 || !char.IsAsciiLetter(t[0]) || t[1] != ':' || (t[2] != '\\' && t[2] != '/'))
-            throw new McpException(@"source_dir must be an absolute local path such as C:\Projects\thing.");
+        if (RoomPaths.ShapeRefusal(t, "a skill source") is { } shape) throw new McpException("source_dir: " + shape);
         string full;
         try { full = RoomPaths.Normalize(t); }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException or IOException)
         {
-            throw new McpException("source_dir is not a valid Windows path.");
+            throw new McpException("source_dir is not a valid path.");
         }
         var roomFull = RoomPaths.Normalize(roomDirectory);
         if (!RoomPaths.IsUnderOrEqual(full, roomFull))

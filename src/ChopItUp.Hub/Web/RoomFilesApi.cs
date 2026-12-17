@@ -67,7 +67,6 @@ public static class RoomFilesApi
         var releaseOnReturn = true;
         try
         {
-            if (!OperatingSystem.IsWindows()) return Refuse(404, "Room files are served on Windows only.");
             if (store.GetRoom(roomId) is not { } room) return Refuse(404, $"Unknown room '{roomId}'.");
             if (room.Directory is null) return Refuse(404, $"Room '{roomId}' has no directory.");
             string root;
@@ -75,10 +74,11 @@ public static class RoomFilesApi
             {
                 case RootOutcome.Ok ok: root = ok.Path; break;
                 case RootOutcome.Refused refused: return Refuse(refused.Status, refused.Error);
+                case RootOutcome.Unreadable: return Busy(context, "the artifacts folder could not be read; retry");
                 default: return Results.Json(new { files = Array.Empty<ListedFile>(), omitted = 0, unreadable = 0 });
             }
 
-            var walk = Task.Run(() => RoomArtifacts.Scan(root, gate.ListOverride, keepReparse: f => OperatingSystem.IsWindows() && RoomFileRoots.IsPlainFile(f)));
+            var walk = Task.Run(() => RoomArtifacts.Scan(root, gate.ListOverride));
             if (await Task.WhenAny(walk, Task.Delay(gate.ListLimit)) != walk)
             {
                 // The walk cannot be cancelled, so it keeps the permit until it ends.
@@ -112,16 +112,13 @@ public static class RoomFilesApi
         try { return ServeCore(roomId, reference, context, store, rules); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            return (e.HResult & 0xFFFF) is FinalPath.SharingViolation or FinalPath.LockViolation
-                ? Busy(context, "the file is open in another program; retry")
-                : Refuse(404, "Not a readable file.");
+            return Refuse(404, "Not a readable file.");
         }
     }
 
     private static IResult ServeCore(string roomId, string? reference, HttpContext context, MessageStore store, RoomPathRules rules)
     {
-        // The fence reads the final path from a Win32 handle, so there is no fence anywhere else.
-        if (!OperatingSystem.IsWindows()) return Refuse(404, "Room files are served on Windows only.");
+        // The fence reads the final path from the open descriptor, so no link on the way can move it.
         if (store.GetRoom(roomId) is not { } room) return Refuse(404, $"Unknown room '{roomId}'.");
         if (room.Directory is null) return Refuse(404, $"Room '{roomId}' has no directory.");
         var parsed = RoomFileRef.Parse(reference);
@@ -132,23 +129,19 @@ public static class RoomFilesApi
         {
             case RootOutcome.Ok ok: (root, rootFinal) = (ok.Path, ok.Final); break;
             case RootOutcome.Refused refused: return Refuse(refused.Status, refused.Error);
+            case RootOutcome.Unreadable: return Busy(context, "the room folder could not be read; retry");
             default: return Refuse(404, "The room has no such folder.");
         }
 
-        var path = Path.Combine(root, parsed.Relative.Replace('/', '\\'));
+        var path = Path.Combine(root, parsed.Relative);
         var handle = FinalPath.OpenFile(path, followLinks: false, out var error);
-        if (handle is not null && FinalPath.ReparseTag(handle) is var reparse and not 0)
-        {
-            handle.Dispose();
-            if (reparse is null) return Refuse(404, "Not a readable file.");
-            if (FinalPath.IsLink(reparse.Value)) return Refuse(403, "The file is a link.");
-            // A placeholder, compressed or deduplicated file is still the file itself, and only a
-            // normal open lets its file system filter hand over the content.
-            handle = FinalPath.OpenFile(path, followLinks: true, out error);
-        }
         if (handle is null)
-            return error == FinalPath.SharingViolation ? Busy(context, "the file is open in another program; retry")
-                : Refuse(404, error is FinalPath.FileNotFound or FinalPath.PathNotFound ? "No such file." : "Not a readable file.");
+            return error switch
+            {
+                FinalPath.TooManyLinks => Refuse(403, "The file is a link."),
+                FinalPath.NoSuchEntry or FinalPath.NotADirectory => Refuse(404, "No such file."),
+                _ => Refuse(404, "Not a readable file."),
+            };
         SafeFileHandle? owned = handle;
         try
         {

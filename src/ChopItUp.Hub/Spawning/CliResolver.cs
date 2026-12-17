@@ -1,47 +1,59 @@
 namespace ChopItUp.Hub.Spawning;
 
-/// <summary>How to start a CLI: the executable to hand to CreateProcess and the arguments that must
-/// come before the caller's own. For a real <c>.exe</c> that is the exe and nothing; for a
-/// <c>.cmd</c>/<c>.bat</c> shim it is <c>cmd.exe /d /c &lt;shim&gt;</c>, because a direct process
-/// create of a shim finds nothing to execute and fails silently. <see cref="ResolvedPath"/> is what
-/// was found, for logs.</summary>
+/// <summary>How to start a CLI: the executable to start and the arguments that must come before the
+/// caller's own (none for a plain executable). <see cref="ResolvedPath"/> is what was found, for logs.</summary>
 public sealed record ResolvedCli(string FileName, IReadOnlyList<string> LeadingArguments, string ResolvedPath);
 
 /// <summary>How <see cref="SpawnerService"/> finds a CLI by participant host name. The production
-/// registration is <see cref="CliResolver.Resolve(string, string?)"/> (PATH lookup); tests register a
-/// locator that never touches PATH, so a hub test never depends on claude/codex being installed on
-/// the machine running it (a real defect on CI runners, which have neither on PATH).</summary>
+/// registration is <see cref="CliResolver.Resolve(string, string?, IReadOnlyList{string}?)"/> (PATH
+/// lookup); tests register a locator that never touches PATH, so a hub test never depends on
+/// claude/codex being installed on the machine running it.</summary>
 public delegate ResolvedCli CliLocator(string name);
 
 public static class CliResolver
 {
-    private static readonly string[] ShimExtensions = [".cmd", ".bat"];
+    /// <summary>Where the CLIs live on the owner's Mac when PATH does not say. An app started from
+    /// Finder or launchd gets the short PATH <c>/usr/bin:/bin:/usr/sbin:/sbin</c>, which has neither
+    /// Claude Code (<c>~/.local/bin</c>) nor Homebrew's tools.</summary>
+    public static IReadOnlyList<string> UsualDirectories { get; } =
+    [
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin"),
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet", "tools"),
+    ];
 
-    /// <summary>Looks along <paramref name="pathVariable"/> (default: this process's PATH) for
-    /// <c>name.exe</c> first — anywhere on the path — and only then for a shim. Both Claude Code
-    /// (<c>claude.exe</c>) and Codex (<c>codex.cmd</c>) live in <c>%USERPROFILE%\.local\bin</c> on
-    /// the owner's machine; the order matters where an npm shim and a native install coexist.</summary>
-    public static ResolvedCli Resolve(string name, string? pathVariable = null)
+    private const UnixFileMode AnyExecute = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+
+    /// <summary>The first executable file named <paramref name="name"/> along
+    /// <paramref name="pathVariable"/> (default: this process's PATH), then along
+    /// <paramref name="extraDirectories"/> (default: <see cref="UsualDirectories"/>). A directory
+    /// or a file without an execute bit is skipped, as a shell would.</summary>
+    public static ResolvedCli Resolve(string name, string? pathVariable = null, IReadOnlyList<string>? extraDirectories = null)
     {
         pathVariable ??= Environment.GetEnvironmentVariable("PATH") ?? "";
         var dirs = pathVariable.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(d => d.Trim('"'))
+            .Concat(extraDirectories ?? UsualDirectories)
+            .Distinct(StringComparer.Ordinal)
             .ToArray();
 
         foreach (var dir in dirs)
         {
-            var exe = Path.Combine(dir, name + ".exe");
-            if (File.Exists(exe)) return new ResolvedCli(exe, [], exe);
+            var candidate = Path.Combine(dir, name);
+            if (IsExecutableFile(candidate)) return new ResolvedCli(candidate, [], candidate);
         }
-        foreach (var dir in dirs)
-            foreach (var ext in ShimExtensions)
-            {
-                var shim = Path.Combine(dir, name + ext);
-                if (File.Exists(shim))
-                    return new ResolvedCli(Path.Combine(Environment.SystemDirectory, "cmd.exe"), ["/d", "/c", shim], shim);
-            }
 
         throw new FileNotFoundException(
-            $"'{name}' was not found on PATH as {name}.exe, {name}.cmd or {name}.bat. Install it, or sign in to the host that provides it, and restart the hub.");
+            $"'{name}' was not found on PATH or in {string.Join(", ", dirs)}. Install it, or sign in to the host that provides it, and restart the hub.");
+    }
+
+    private static bool IsExecutableFile(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            return info.Exists && (info.UnixFileMode & AnyExecute) != 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 }

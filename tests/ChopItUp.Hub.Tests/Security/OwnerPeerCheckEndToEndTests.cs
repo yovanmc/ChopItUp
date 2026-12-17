@@ -9,7 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace ChopItUp.Hub.Tests.Security;
 
-/// <summary>The escalation, end to end, against a real child process in a real Job Object, not a
+/// <summary>The escalation, end to end, against a real child process in a real spawn job, not a
 /// fake verdict (that is <see cref="OwnerPeerCheckMiddlewareTests"/>'s job). One test, in the spirit
 /// of <see cref="EscalationClosedTests"/>: a scatter of narrow unit facts could each pass while the
 /// combination the check exists to close still worked.
@@ -21,8 +21,7 @@ namespace ChopItUp.Hub.Tests.Security;
 [Collection(ProcessStateCollection.Name)]
 public sealed class OwnerPeerCheckEndToEndTests : IAsyncLifetime
 {
-    private static readonly string PowerShellExe = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
-    private static readonly string CmdExe = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+    private const string Curl = "/usr/bin/curl";
 
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "chopitup_peer_e2e_" + Guid.NewGuid().ToString("N"));
     private HubTestHost _host = null!;
@@ -44,29 +43,18 @@ public sealed class OwnerPeerCheckEndToEndTests : IAsyncLifetime
 
     public async Task DisposeAsync() => await _host.DisposeAsync();
 
-    /// <summary>The stolen credential's own attempt, run with no shell (no <c>cmd.exe</c> shim, so
-    /// there is no shim-worker/conhost distinction to get wrong here - the process the peer table
-    /// resolves IS <c>powershell.exe</c>, the one <see cref="SpawnJobs"/> tracked). The whole
-    /// <c>-Command</c> script is ONE <see cref="ProcessStartInfo.ArgumentList"/> entry, so .NET's own
-    /// argv marshalling carries it, never <c>cmd.exe</c>'s quoting.</summary>
+    /// <summary>The stolen credential's own attempt, run with no shell: the process the peer lookup
+    /// resolves IS <c>curl</c>, the one <see cref="SpawnJobs"/> tracked. curl prints only the status
+    /// code. <c>-g</c> keeps the IPv6 brackets literal, and no proxy may stand between it and the hub.</summary>
     private static ProcessSpec ForgeSpec(string host, int port, string token) =>
-        new(PowerShellExe,
-            ["-NoProfile", "-NonInteractive", "-Command", ForgeScript(host, port, token)],
+        new(Curl,
+            ["-s", "-g", "--noproxy", "*", "-o", "/dev/null", "-w", "%{http_code}", "-X", "POST",
+             "-H", "Authorization: Bearer " + token, "-H", "Content-Type: application/json", "-d", "{\"body\":\"forged\"}",
+             "http://" + host + ":" + port + "/api/rooms/general/messages"],
             new Dictionary<string, string>(),
             Path.GetTempPath(),
             "",
             "peer-check-e2e");
-
-    /// <summary>Built with plain concatenation, not interpolation, so the script's own <c>{</c>/<c>}</c>
-    /// (the <c>@{ }</c> header hashtable and the JSON body) never has to be escaped against C#'s
-    /// interpolated-string syntax. Windows PowerShell 5.1's <c>Invoke-WebRequest</c> throws a
-    /// terminating <c>System.Net.WebException</c> on a non-2xx status; <c>$_.Exception.Response</c> is
-    /// an <c>HttpWebResponse</c> there, so <c>.StatusCode</c> is an unverified shape that this leg
-    /// measures.</summary>
-    private static string ForgeScript(string host, int port, string token) =>
-        "try { $r = Invoke-WebRequest -UseBasicParsing -Method POST -Uri 'http://" + host + ":" + port + "/api/rooms/general/messages'" +
-        " -Headers @{ Authorization = 'Bearer " + token + "' } -ContentType 'application/json' -Body '{\"body\":\"forged\"}';" +
-        " [int]$r.StatusCode } catch { [int]$_.Exception.Response.StatusCode }";
 
     private async Task<List<JsonElement>> GeneralMessagesAsync()
     {
@@ -76,14 +64,13 @@ public sealed class OwnerPeerCheckEndToEndTests : IAsyncLifetime
 
     private static Process StartUntrackedPing(int seconds = 60)
     {
-        var psi = new ProcessStartInfo(CmdExe)
+        var psi = new ProcessStartInfo("/bin/sh")
         {
             UseShellExecute = false,
-            CreateNoWindow = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        foreach (var a in new[] { "/c", $"ping -n {seconds} 127.0.0.1 >nul" }) psi.ArgumentList.Add(a);
+        foreach (var a in new[] { "-c", $"sleep {seconds}; :" }) psi.ArgumentList.Add(a);
         return Process.Start(psi)!;
     }
 
@@ -112,7 +99,7 @@ public sealed class OwnerPeerCheckEndToEndTests : IAsyncLifetime
     public async Task A_stolen_bearer_is_refused_from_inside_a_spawn_over_both_families_and_accepted_from_outside_any_job()
     {
         // --- Inside, IPv4: the stolen owner-remote bearer, presented by a real child ProcessRunner
-        // put in its own Job Object for @opus's spawn in 'general'. ---
+        // tracked as @opus's spawn in 'general'. ---
         var insideV4 = ForgeSpec("127.0.0.1", _port, _remoteToken) with { RoomId = "general", ParticipantId = "opus" };
         var v4Result = await new ProcessRunner(_jobs).RunAsync(insideV4, TimeSpan.FromSeconds(60), CancellationToken.None);
         Assert.Equal("403", v4Result.StandardOutput.Trim());
@@ -145,13 +132,13 @@ public sealed class OwnerPeerCheckEndToEndTests : IAsyncLifetime
         //
         // SpawnJobs.Membership only ever answers Outside when NO live job exists at all - with zero
         // live jobs OwnerPeerCheck short-circuits straight to Allowed (9da479b) without ever calling
-        // PeerProcess.OwningPid. By this point BOTH inside legs above have already finished and their
+        // PeerProcess.OwningPids. By this point BOTH inside legs above have already finished and their
         // jobs disposed (ProcessRunner closes the job before returning), so LiveCount would read 0
         // here on its own. A decoy job is kept alive for the whole control leg so the check is forced
-        // through the real peer-table lookup and Membership scan, and Outside is the answer THAT
+        // through the real peer lookup and Membership scan, and Outside is the answer THAT
         // lookup gives for this child's PID - not a side effect of nothing being tracked at all. ---
         var decoy = StartUntrackedPing();
-        var decoySpec = new ProcessSpec(CmdExe, [], new Dictionary<string, string>(), Path.GetTempPath(), "", "decoy-keep-alive");
+        var decoySpec = new ProcessSpec("/bin/sh", [], new Dictionary<string, string>(), Path.GetTempPath(), "", "decoy-keep-alive");
         var decoyTracker = _jobs.Track(decoy, decoySpec);
         try
         {

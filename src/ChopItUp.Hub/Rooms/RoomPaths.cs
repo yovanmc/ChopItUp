@@ -5,26 +5,31 @@ namespace ChopItUp.Hub.Rooms;
 public sealed record RefusedSubtree(string Path, string Reason);
 
 /// <summary>What a room directory may not be: the profile folder itself, and anything under the
-/// listed subtrees. Built once per hub from the data dir, the install dir, the profile and four
-/// environment folders; pure string rules after that.</summary>
+/// listed subtrees. Built once per hub from the data dir, the install dir and the profile; pure string
+/// rules after that.</summary>
 public sealed record RoomPathRules(string UserProfile, IReadOnlyList<RefusedSubtree> Subtrees)
 {
-    public const string SelfApps = @"C:\Self Apps";
+    /// <summary>Where the owner's deployed apps and their data live, under the profile.</summary>
+    public const string DeployFolder = "Agent Projects";
+
+    /// <summary>Folders macOS and installers own. <c>/private/var</c> is left out on purpose: the
+    /// per-user temp folder lives under it.</summary>
+    public static readonly string[] SystemFolders = ["/System", "/Library", "/Applications", "/usr", "/bin", "/sbin", "/etc", "/opt", "/private/etc", "/cores", "/dev"];
 
     public static RoomPathRules ForHub(string dataDir) =>
-        ForHub(dataDir, AppContext.BaseDirectory, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.GetEnvironmentVariable);
+        ForHub(dataDir, AppContext.BaseDirectory, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
 
-    public static RoomPathRules ForHub(string dataDir, string installDir, string userProfile, Func<string, string?> getEnv)
+    public static RoomPathRules ForHub(string dataDir, string installDir, string userProfile)
     {
         var profile = RoomPaths.Normalize(userProfile);
         var subtrees = new List<RefusedSubtree>
         {
             new(RoomPaths.Normalize(dataDir), "the hub's data folder"),
             new(RoomPaths.Normalize(installDir), "the hub's install folder"),
-            new(SelfApps, @"C:\Self Apps (installed apps and their data)"),
+            new(Path.Combine(profile, DeployFolder), $"~/{DeployFolder} (deployed apps and their data)"),
+            new(Path.Combine(profile, "Library"), "your Library folder (app data and keychains)"),
         };
-        foreach (var name in new[] { "SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData" })
-            if (getEnv(name) is { Length: > 0 } value) subtrees.Add(new(RoomPaths.Normalize(value), $"a Windows system folder ({name})"));
+        foreach (var folder in SystemFolders) subtrees.Add(new(folder, $"a macOS system folder ({folder})"));
         foreach (var folder in SpawnCommands.CredentialFolders)
             subtrees.Add(new(Path.Combine(profile, folder), $"a credential folder ({folder})"));
         return new(profile, subtrees);
@@ -43,15 +48,16 @@ public sealed record RoomPathRules(string UserProfile, IReadOnlyList<RefusedSubt
     }
 }
 
-/// <summary>Path shape, normalisation and the refusal sentence. Comparisons are case-insensitive on
-/// normalised full paths with no trailing separator (a drive root keeps its one backslash).</summary>
+/// <summary>Path shape, normalisation and the refusal sentence. Comparisons are case-insensitive (the
+/// default APFS volume is) on normalised full paths with no trailing separator (the root keeps its
+/// one slash).</summary>
 public static class RoomPaths
 {
     public static string Normalize(string path)
     {
         var full = Path.GetFullPath(path);
         var root = Path.GetPathRoot(full) ?? "";
-        return full.Length > root.Length ? full.TrimEnd('\\', '/') : full;
+        return full.Length > root.Length ? full.TrimEnd('/') : full;
     }
 
     public static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
@@ -59,7 +65,7 @@ public static class RoomPaths
     public static bool IsUnderOrEqual(string path, string root)
     {
         if (Same(path, root)) return true;
-        var prefix = root.EndsWith('\\') ? root : root + '\\';
+        var prefix = root.EndsWith('/') ? root : root + '/';
         return path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -71,15 +77,12 @@ public static class RoomPaths
     {
         var t = (typed ?? "").Trim();
         if (t.Length == 0) return "Directory is empty.";
-        if (t.StartsWith(@"\\", StringComparison.Ordinal) || t.StartsWith("//", StringComparison.Ordinal))
-            return @"Network and device paths (\\server\share, \\?\...) cannot be room directories.";
-        if (t.Length < 3 || !char.IsAsciiLetter(t[0]) || t[1] != ':' || (t[2] != '\\' && t[2] != '/'))
-            return @"The directory must be an absolute local path such as C:\Projects\thing.";
+        if (ShapeRefusal(t, "Room directories") is { } shape) return shape;
         string full;
         try { full = Normalize(t); }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException or IOException)
         {
-            return "The directory is not a valid Windows path.";
+            return "The directory is not a valid path.";
         }
         if (RefusalOfNormalized(full, rules) is { } refused) return refused;
         var resolved = ResolveLinks(full);
@@ -88,15 +91,26 @@ public static class RoomPaths
         return null;
     }
 
+    /// <summary>Null when <paramref name="trimmed"/> has the shape of an absolute local path;
+    /// otherwise the sentence, naming <paramref name="what"/> in the network case.</summary>
+    public static string? ShapeRefusal(string trimmed, string what)
+    {
+        if (trimmed.StartsWith("//", StringComparison.Ordinal))
+            return $"Network paths (//server/share) cannot be {what.ToLowerInvariant()}.";
+        if (!trimmed.StartsWith('/'))
+            return "The path must be an absolute path such as /Users/you/Projects/thing.";
+        return null;
+    }
+
     /// <summary>The path with each existing segment that is a junction or symbolic link replaced by its
-    /// final target, walking from the drive root; segments that do not exist yet are appended as typed.
+    /// final target, walking from the root; segments that do not exist yet are appended as typed.
     /// A link that cannot be resolved (a loop, no access) is left as is — the refusal then rests on the
     /// typed path, which is the conservative side only when the target is outside the refused set, so
     /// <see cref="RoomDirectories"/> also refuses a folder whose git top level differs from itself.</summary>
     public static string ResolveLinks(string full)
     {
         var root = Path.GetPathRoot(full) ?? full;
-        var segments = full[root.Length..].Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        var segments = full[root.Length..].Split('/', StringSplitOptions.RemoveEmptyEntries);
         var current = root;
         for (int i = 0; i < segments.Length; i++)
         {
@@ -110,7 +124,7 @@ public static class RoomPaths
 
     public static string? RefusalOfNormalized(string full, RoomPathRules rules)
     {
-        if (Same(full, Path.GetPathRoot(full) ?? full)) return $"'{full}' is a drive root; use a folder on the drive.";
+        if (Same(full, Path.GetPathRoot(full) ?? full)) return $"'{full}' is the root of the disk; use a folder on it.";
         if (Same(full, rules.UserProfile)) return $"'{full}' is your user profile folder; use a folder inside it.";
         foreach (var s in rules.Subtrees)
             if (IsUnderOrEqual(full, s.Path)) return $"'{full}' is refused: it is {s.Reason}, or inside it.";

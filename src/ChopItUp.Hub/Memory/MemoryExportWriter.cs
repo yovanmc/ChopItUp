@@ -15,7 +15,7 @@ public sealed record ExportResult(int ExitCode, string Target, int Exported, str
 /// previous export's manifest, re-checks that classification immediately before touching anything,
 /// then swaps the staged directory into place, so the target is never in a state where its files
 /// and its manifest disagree. The order of operations below is the safety property; do not reorder
-/// or simplify it. Modelled on <c>tools/Deploy-ChopItUp.ps1</c>'s own doc comment.
+/// or simplify it.
 ///
 /// Order of operations:
 ///   1. Render the export (<see cref="MemoryExport.Render"/>). A refusal here (over-cap) touches

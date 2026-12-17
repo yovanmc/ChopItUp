@@ -11,8 +11,7 @@ public sealed class ExchangeWorktreesTests : IDisposable
     // A fabricated machine (as RoomPathsTests): nothing here reads the real profile or environment, so
     // the worktree paths under the test's own temp root are never refused by accident.
     private static readonly RoomPathRules Rules = RoomPathRules.ForHub(
-        dataDir: @"C:\hub\data", installDir: @"C:\hub\app", userProfile: @"C:\Users\hub-owner",
-        getEnv: _ => null);
+        dataDir: "/hub/data", installDir: "/hub/app", userProfile: "/Users/hub-owner");
 
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "chopitup_xwt_" + Guid.NewGuid().ToString("N"));
     private readonly MessageStore _store;

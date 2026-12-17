@@ -259,22 +259,26 @@ public sealed class HostCommandsTests : IDisposable
 
         using var desktop = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "claude-desktop.json")));
         var server = desktop.RootElement.GetProperty("mcpServers").GetProperty("chopitup");
-        // Windows ships no npx.exe - only npx, npx.cmd and npx.ps1 - and Claude Desktop spawns a
-        // stdio server with a direct process create rather than through a shell, so "command":
-        // "npx" resolves to nothing and the bridge dies before mcp-remote loads. Observed on a
-        // stock Node install: zero /mcp traffic until the entry was rewritten to this form, then the
-        // bridge came up on the next launch. Windows is the only platform this app targets, so the
-        // shell form is the default, not a documented fallback.
-        Assert.Equal("cmd", server.GetProperty("command").GetString());
+        // Claude Desktop spawns a stdio server directly, and an app started from the Dock or Finder
+        // inherits launchd's PATH (/usr/bin:/bin:/usr/sbin:/sbin), which has no Homebrew or nvm
+        // folder in it. So the entry names npx by the absolute path found at generation time, and
+        // carries a PATH that starts with npx's folder: npx is a `#!/usr/bin/env node` script, so
+        // node has to be findable too. With no npx on this machine it falls back to a bare "npx".
+        var command = server.GetProperty("command").GetString()!;
+        Assert.Equal("npx", Path.GetFileName(command));
+        Assert.NotEqual("cmd", command);
         // Generation never embeds a real value: a {{TOKEN}} placeholder stands in for it, and
         // --rotate-token <id> is how the operator gets a real one to paste over it.
-        Assert.Equal("Bearer " + HostConfigs.TokenPlaceholder, server.GetProperty("env").GetProperty("CHOPITUP_TOKEN").GetString());
+        var env = server.GetProperty("env");
+        Assert.Equal("Bearer " + HostConfigs.TokenPlaceholder, env.GetProperty("CHOPITUP_TOKEN").GetString());
+        if (Path.IsPathRooted(command))
+            Assert.StartsWith(Path.GetDirectoryName(command) + ":", env.GetProperty("PATH").GetString());
         var args = server.GetProperty("args").EnumerateArray().Select(a => a.GetString()).ToArray();
-        Assert.Equal("/c", args[0]);
-        Assert.Equal("npx", args[1]);
+        Assert.Equal("-y", args[0]);
+        Assert.Equal($"mcp-remote@{HostConfigs.McpRemoteVersion}", args[1]);
         Assert.Contains("--allow-http", args);
         Assert.Contains(url, args);
-        Assert.Contains("Authorization:${CHOPITUP_TOKEN}", args);   // header value via env: a space in an arg is mangled on Windows
+        Assert.Contains("Authorization:${CHOPITUP_TOKEN}", args);   // header value via env, not an arg with a space in it
 
         var codex = File.ReadAllText(Path.Combine(folder, "codex-config.toml"));
         Assert.Contains("[mcp_servers.chopitup]", codex);
@@ -282,10 +286,11 @@ public sealed class HostCommandsTests : IDisposable
         // Single braces, not the doubled ones the interpolated raw string is written with.
         Assert.Contains($"http_headers = {{ Authorization = \"Bearer {HostConfigs.TokenPlaceholder}\" }}", codex);
         Assert.Contains("bearer_token_env_var = \"CHOPITUP_CODEX_TOKEN\"", codex);
-        // The commented bridge fallback carries the same cmd /c shape as the Claude Desktop entry,
-        // for the same reason: there is no npx.exe to spawn directly on Windows.
-        Assert.Contains("# command = \"cmd\"", codex);
-        Assert.Contains("# args = [\"/c\", \"npx\", \"-y\", \"mcp-remote@", codex);
+        // The commented bridge fallback names the same npx as the Claude Desktop entry.
+        Assert.DoesNotContain("cmd", codex);
+        Assert.Contains($"# command = \"{command}\"", codex);
+        Assert.Contains("# args = [\"-y\", \"mcp-remote@", codex);
+        Assert.DoesNotContain("%USERPROFILE%", codex);
         Assert.Contains("\"Authorization:${CHOPITUP_TOKEN}\"", codex);
 
         // claude-code-owner-remote.json: the direct type:"http" + Authorization: Bearer shape every
@@ -310,13 +315,16 @@ public sealed class HostCommandsTests : IDisposable
         var readme = File.ReadAllText(Path.Combine(folder, "README.md"));
         Assert.Contains(url, readme);
         Assert.Contains("Port 9123", readme);
-        Assert.Contains(@"%APPDATA%\Claude\claude_desktop_config.json", readme);
-        Assert.Contains(@"%USERPROFILE%\.codex\config.toml", readme);
+        Assert.Contains("~/Library/Application Support/Claude/claude_desktop_config.json", readme);
+        Assert.Contains("~/.codex/config.toml", readme);
+        Assert.DoesNotContain("%APPDATA%", readme);
         Assert.Contains("npm i -g mcp-remote@", readme);
-        // The README must say WHY the command is cmd /c, or the next person "simplifies" it
-        // back to a bare npx and the bridge dies silently again.
-        Assert.Contains("cmd /c", readme);
-        Assert.Contains("npx.exe", readme);
+        // The README must say WHY the command is an absolute path with a PATH beside it, or the
+        // next person "simplifies" it back to a bare npx and the bridge dies silently when Claude
+        // Desktop is opened from the Dock.
+        Assert.Contains("launchd", readme);
+        Assert.DoesNotContain("cmd /c", readme);
+        Assert.DoesNotContain("Windows", readme);
         // "Claude Code gets no file of its own" became false at 6b (m-12) — the README must now say
         // what is true: Claude Code still joins as 'claude' when the owner wants that, and
         // owner-remote is a separate credential.
@@ -555,12 +563,12 @@ public sealed class HostCommandsTests : IDisposable
     [Fact]
     public void Options_parse_recognises_import_skill_and_force()
     {
-        var import = HubOptions.Parse(["--import-skill", "C:\\somewhere\\demo", "--force"], _ => null);
+        var import = HubOptions.Parse(["--import-skill", "/somewhere/demo", "--force"], _ => null);
         Assert.Equal(HubCommand.ImportSkill, import.Command);
-        Assert.Equal(Path.GetFullPath("C:\\somewhere\\demo"), import.ImportSkillPath);
+        Assert.Equal(Path.GetFullPath("/somewhere/demo"), import.ImportSkillPath);
         Assert.True(import.Force);
 
-        var withoutForce = HubOptions.Parse(["--import-skill", "C:\\somewhere\\demo"], _ => null);
+        var withoutForce = HubOptions.Parse(["--import-skill", "/somewhere/demo"], _ => null);
         Assert.False(withoutForce.Force);
     }
 
@@ -569,11 +577,11 @@ public sealed class HostCommandsTests : IDisposable
     [Fact]
     public void Options_parse_recognises_overlay_alongside_import_skill()
     {
-        var withOverlay = HubOptions.Parse(["--import-skill", "C:\\somewhere\\demo", "--overlay", "C:\\somewhere\\odir"], _ => null);
+        var withOverlay = HubOptions.Parse(["--import-skill", "/somewhere/demo", "--overlay", "/somewhere/odir"], _ => null);
         Assert.Equal(HubCommand.ImportSkill, withOverlay.Command);
-        Assert.Equal(Path.GetFullPath("C:\\somewhere\\odir"), withOverlay.OverlayPath);
+        Assert.Equal(Path.GetFullPath("/somewhere/odir"), withOverlay.OverlayPath);
 
-        var without = HubOptions.Parse(["--import-skill", "C:\\somewhere\\demo"], _ => null);
+        var without = HubOptions.Parse(["--import-skill", "/somewhere/demo"], _ => null);
         Assert.Null(without.OverlayPath);
     }
 
@@ -753,34 +761,34 @@ public sealed class HostCommandsTests : IDisposable
         Assert.Equal(Path.GetFullPath("somedir"), relative.ExportMemoryPath);
         Assert.False(relative.AcceptNewSource);
 
-        var trimmed = HubOptions.Parse(["--export-memory", "C:\\x\\"], _ => null);
-        Assert.Equal("C:\\x", trimmed.ExportMemoryPath);
+        var trimmed = HubOptions.Parse(["--export-memory", "/x/"], _ => null);
+        Assert.Equal("/x", trimmed.ExportMemoryPath);
     }
 
     [Fact]
     public void Options_parse_recognises_accept_new_source_alongside_export_memory()
     {
-        var withAccept = HubOptions.Parse(["--export-memory", "C:\\somewhere\\odir", "--accept-new-source"], _ => null);
+        var withAccept = HubOptions.Parse(["--export-memory", "/somewhere/odir", "--accept-new-source"], _ => null);
         Assert.Equal(HubCommand.ExportMemory, withAccept.Command);
         Assert.True(withAccept.AcceptNewSource);
     }
 
     // Space-separated argument lists. A flag with no value, a verb-only flag used without its verb
     // (--accept-new-source belongs to --export-memory only, the same idiom --overlay follows for
-    // --import-skill), an empty participant id, and a drive root for --export-memory are all refused.
+    // --import-skill), an empty participant id, and the disk root for --export-memory are all refused.
     [Theory]
     [InlineData("--rotate-token")]
     [InlineData("--import-skill")]
-    [InlineData("--import-skill C:\\somewhere\\demo --overlay")]
-    [InlineData("--overlay C:\\somewhere\\odir")]
+    [InlineData("--import-skill /somewhere/demo --overlay")]
+    [InlineData("--overlay /somewhere/odir")]
     [InlineData("--set-classes")]
     [InlineData("--set-classes no-equals-sign")]
     [InlineData("--set-classes =judge")]
     [InlineData("--export-memory")]
-    [InlineData("--export-memory C:\\")]
+    [InlineData("--export-memory /")]
     [InlineData("--accept-new-source")]
-    [InlineData("--import-skill C:\\somewhere\\demo --accept-new-source")]
-    [InlineData("--export-memory C:\\somewhere\\odir --overlay C:\\somewhere\\odir2")]
+    [InlineData("--import-skill /somewhere/demo --accept-new-source")]
+    [InlineData("--export-memory /somewhere/odir --overlay /somewhere/odir2")]
     public void Options_parse_refuses_a_flag_with_no_value_or_used_with_the_wrong_verb(string args) =>
         Assert.Throws<ArgumentException>(() => HubOptions.Parse(args.Split(' '), _ => null));
 
