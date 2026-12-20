@@ -94,6 +94,9 @@ build_app() {
   dotnet publish "$ROOT/src/ChopItUp.Hub/ChopItUp.Hub.csproj" -c Release -o "$stage/hub" -v minimal >"$stage/publish.log" 2>&1 \
     || { tail -30 "$stage/publish.log"; fail "dotnet publish failed (log: $stage/publish.log)"; }
 
+  [[ -f "$stage/hub/wwwroot/index.html" ]] \
+    || { tail -30 "$stage/publish.log"; node --version || true; fail "the hub was published with no UI (log: $stage/publish.log)"; }
+
   step "Building the shell (swift, release)"
   swift build ${CHOPITUP_SWIFT_FLAGS:-} -c release --package-path "$ROOT/src/ChopItUp.Mac" >"$stage/swift.log" 2>&1 \
     || { tail -30 "$stage/swift.log"; fail "swift build failed (log: $stage/swift.log)"; }
