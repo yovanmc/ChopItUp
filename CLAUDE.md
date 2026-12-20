@@ -31,7 +31,7 @@ Affected checks are the default. Full fallback and reuse: `docs/affected-tests.m
 Test gate: `.github/workflows/ci.yml` · selector · ci (macos-latest)
 
 ## Deploy
-Release = `ChopItUp.app` (Swift shell, with the `osx-arm64` hub and `wwwroot/` inside it), ad-hoc signed, in `~/Agent Projects/ChopItUp/` with `data/` beside it. Deploy with `tools/deploy-mac.sh`, never by hand. It builds, signs, self-checks the staged hub, backs up the old app and never touches `data/`. Dev runs from the repo with data under a gitignored `.data/`. A change is done once deployed, not when merged.
+Release = `ChopItUp.app` (Swift shell, with the `osx-arm64` hub and `wwwroot/` inside it), ad-hoc signed, in `~/Agent Projects/ChopItUp/` with `data/` beside it. Deploy with `tools/deploy-mac.sh`, never by hand. It builds, signs, self-checks the staged hub, backs up the old app and never touches `data/`. Agents cannot reach `~/Agent Projects`. They commit, then run `agent-deploy` in this folder (`--check` builds and installs nothing, `--restart` quits an open app first, so ask the owner before it). The owner's deploy helper builds that commit with `deploy/build.sh` in a sandbox and installs it. Dev runs from the repo with data under a gitignored `.data/`. A change is done once deployed, not when merged.
 Live checks (real CLIs and models, scratch hub, real spend): `docs/verification.md`. Most were written on Windows and are not yet ported.
 
 ## Agent skills

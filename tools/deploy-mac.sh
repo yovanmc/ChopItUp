@@ -95,10 +95,10 @@ build_app() {
     || { tail -30 "$stage/publish.log"; fail "dotnet publish failed (log: $stage/publish.log)"; }
 
   step "Building the shell (swift, release)"
-  swift build -c release --package-path "$ROOT/src/ChopItUp.Mac" >"$stage/swift.log" 2>&1 \
+  swift build ${CHOPITUP_SWIFT_FLAGS:-} -c release --package-path "$ROOT/src/ChopItUp.Mac" >"$stage/swift.log" 2>&1 \
     || { tail -30 "$stage/swift.log"; fail "swift build failed (log: $stage/swift.log)"; }
   local bin
-  bin="$(swift build -c release --package-path "$ROOT/src/ChopItUp.Mac" --show-bin-path)/ChopItUp"
+  bin="$(swift build ${CHOPITUP_SWIFT_FLAGS:-} -c release --package-path "$ROOT/src/ChopItUp.Mac" --show-bin-path)/ChopItUp"
 
   step "Assembling $APP_NAME"
   rm -rf "$app"
@@ -160,7 +160,7 @@ if [[ -n "$RESTORE_FROM" ]]; then
   exit 0
 fi
 
-check_not_running
+[[ $STAGE_ONLY == 1 ]] || check_not_running
 [[ -n "$STAGING" ]] || STAGING="$(mktemp -d "${TMPDIR:-/tmp}/chopitup-stage.XXXXXX")"
 mkdir -p "$STAGING"
 echo "staging: $STAGING"
